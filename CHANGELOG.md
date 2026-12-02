@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.7 - 2026-12-02
+
+Installer: `Ceprkac-0.9.7-Setup.exe`
+
+### Downloads
+- **Large downloads no longer fail with "interrupted".** WebView2 keeps receiving a download while the Save dialog is open (about 100 MB of a fast download by the time you click Save). Holding the download until the dialog closed, or changing its path afterwards, made WebView2 abort with `FileFailed` at 0 bytes. The download now starts immediately, the Save dialog runs alongside it, and the finished file is moved to the location you picked, or deleted if you cancel.
+- **Download logging.** Starts, cancels, completions, moves and interruptions (with WebView2's interrupt reason) are written to `ceprkac.log` under `[DOWNLOAD]`.
+- **Save-as no longer leaks cookies across redirects.** Saving an image or link sent the original site's cookies along when the server redirected to another host. Redirects are now followed one hop at a time, each with only that host's cookies, and redirects to non-HTTP schemes are refused.
+
+### Ad blocking
+- **GSecurity Ad Shield 1.6.0 bundled.** The extension ships in `Extensions\GSecurityAdShield` and WebView2 loads it at startup (network rules, cosmetic filters, YouTube main-world hook). WebView2 refuses to load an unpacked extension from `C:\Program Files`, so Ceprkac copies it to `%LocalAppData%\Ceprkac\Extensions` and loads it from there, refreshing the copy when the bundled version changes. `build.bat` syncs the extension from `..\GSecurity-Ad-Shield` when present.
+
+### Security
+- **Proxy root key protected.** The YouTube filter's root CA private key was stored as `C:\Program Files\Ceprkac\rootCert.pfx`, readable by every user and every sandboxed app. Because that CA is trusted machine-wide, anything holding the key could forge HTTPS certificates for any site. The key now lives in `%LocalAppData%\Ceprkac\proxy\rootCert.pfx` with access limited to you, SYSTEM and Administrators. The installer moves the existing key there and deletes the old copy, so the already-trusted certificate keeps working. Per-site certificates are no longer cached on disk. Uninstalling deletes the key.
+
+### Fixes
+- **Saved passwords, cards and addresses parse correctly.** Values containing `}`, quotes, backslashes or control characters were truncated or mangled by the old hand-written parser. Parsing now uses System.Text.Json, with the old parser as a fallback.
+- **Proxy shutdown unhooks its handler.** `YtProxy.Stop()` removed `null` instead of the tunnel handler.
+- **More failures are logged.** Errors that were silently swallowed in the proxy, downloads, settings, window state, and saved cards/addresses are now written to `ceprkac.log`.
 ## 0.9.6 - 2026-09-26
 
 Installer: `Ceprkac-0.9.6-Setup.exe`

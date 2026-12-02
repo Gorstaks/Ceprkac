@@ -69,9 +69,68 @@ namespace Ceprkac
         public YtProxy()
         {
             _proxy = new ProxyServer(userTrustRootCertificate: true);
-            // Root cert used to sign per-host leaf certs. Kept in CurrentUser.
-            _proxy.CertificateManager.RootCertificateName = RootCertName;
-            _proxy.CertificateManager.RootCertificateIssuerName = "Ceprkac";
+            ConfigureCertificateManager(_proxy);
+        }
+
+        // The root CA's private key can sign a trusted certificate for any site, so it must
+        // not be readable by other users or sandboxed apps. Titanium's default location is
+        // next to the exe (C:\Program Files\Ceprkac\rootCert.pfx), which every user and every
+        // AppContainer can read. Keep it in the user's own profile instead.
+        private static readonly string RootPfxPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ceprkac", "proxy", "rootCert.pfx");
+
+        private static readonly string LegacyRootPfxPath =
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rootCert.pfx");
+
+        private static void ConfigureCertificateManager(ProxyServer proxy)
+        {
+            proxy.CertificateManager.RootCertificateName = RootCertName;
+            proxy.CertificateManager.RootCertificateIssuerName = "Ceprkac";
+            proxy.CertificateManager.PfxFilePath = RootPfxPath;
+            // Leaf certs (with private keys) are cached in memory only; the disk cache would
+            // write them under the install folder where all users can read them.
+            proxy.CertificateManager.SaveFakeCertificates = false;
+            Directory.CreateDirectory(Path.GetDirectoryName(RootPfxPath)!);
+        }
+
+        // Restrict the key file to the current user, SYSTEM and Administrators, with no
+        // inherited entries.
+        private static void LockDownKeyFile(string path)
+        {
+            if (!File.Exists(path)) return;
+            var sec = new System.Security.AccessControl.FileSecurity();
+            sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            var full = System.Security.AccessControl.FileSystemRights.FullControl;
+            var allow = System.Security.AccessControl.AccessControlType.Allow;
+            sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                System.Security.Principal.WindowsIdentity.GetCurrent().User!, full, allow));
+            sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null), full, allow));
+            sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null), full, allow));
+            File.SetAccessControl(path, sec);
+        }
+
+        // Moves a root key left in the install folder by older versions into the protected
+        // location, so the already-trusted root keeps working and the readable copy is gone.
+        // Deleting from Program Files needs admin rights, so this runs from the installer.
+        private static void MigrateLegacyRootKey()
+        {
+            if (!File.Exists(LegacyRootPfxPath)) return;
+            try
+            {
+                if (!File.Exists(RootPfxPath))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(RootPfxPath)!);
+                    File.Copy(LegacyRootPfxPath, RootPfxPath);
+                }
+                File.Delete(LegacyRootPfxPath);
+                Logger.Log("PROXY", $"Moved root key from {LegacyRootPfxPath} to {RootPfxPath}");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("PROXY", "Migrating legacy root key", ex);
+            }
         }
 
         public void Start()
@@ -87,30 +146,31 @@ namespace Ceprkac
                 try { _proxy.ConnectionTimeOutSeconds = 30; } catch { }
                 // Cache leaf certs on disk so the first hit to each host isn't slowed by
                 // generating a cert every launch.
-                try { _proxy.CertificateManager.SaveFakeCertificates = true; } catch { }
+
 
                 // Ensure a root cert exists, then trust it SILENTLY. Titanium's
                 // TrustRootCertificate can trigger the Windows "install this certificate?"
                 // confirmation dialog; adding it to the CurrentUser Root store directly via
                 // X509Store does not prompt (no admin needed either). We only add it if it's
                 // not already present, so normal launches touch nothing.
-                try { _proxy.CertificateManager.CreateRootCertificate(persistToFile: true); } catch { }
-                try { EnsureRootTrustedSilently(_proxy.CertificateManager.RootCertificate); } catch { }
+                try
+                {
+                    // Prefer the existing key so the already-trusted root keeps working.
+                    if (File.Exists(RootPfxPath))
+                        _proxy.CertificateManager.LoadRootCertificate();
+                    if (_proxy.CertificateManager.RootCertificate == null)
+                        _proxy.CertificateManager.CreateRootCertificate(persistToFile: true);
+                    LockDownKeyFile(RootPfxPath);
+                }
+                catch (Exception ex) { Logger.Error("PROXY", "Loading/creating root certificate", ex); }
+                try { EnsureRootTrustedSilently(_proxy.CertificateManager.RootCertificate); }
+                catch (Exception ex) { Logger.Error("PROXY", "Trusting root certificate", ex); }
 
                 Port = FindFreePort();
                 _endpoint = new ExplicitProxyEndPoint(IPAddress.Loopback, Port, decryptSsl: true);
 
                 // Only MITM-decrypt YouTube hosts; tunnel everything else untouched.
-                _endpoint.BeforeTunnelConnectRequest += (sender, e) =>
-                {
-                    try
-                    {
-                        var host = (e.HttpClient.Request.RequestUri.Host ?? "").ToLowerInvariant();
-                        e.DecryptSsl = IsYouTubeHost(host);
-                    }
-                    catch { e.DecryptSsl = false; }
-                    return Task.CompletedTask;
-                };
+                _endpoint.BeforeTunnelConnectRequest += OnBeforeTunnelConnect;
 
                 _proxy.AddEndPoint(_endpoint);
                 _proxy.BeforeResponse += OnBeforeResponse;
@@ -129,12 +189,27 @@ namespace Ceprkac
         {
             try
             {
-                if (_endpoint != null) _endpoint.BeforeTunnelConnectRequest -= null;
+                if (_endpoint != null) _endpoint.BeforeTunnelConnectRequest -= OnBeforeTunnelConnect;
                 _proxy.BeforeResponse -= OnBeforeResponse;
                 if (Running) _proxy.Stop();
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("PROXY", "stop failed", ex); }
             Running = false;
+        }
+
+        private Task OnBeforeTunnelConnect(object sender, TunnelConnectSessionEventArgs e)
+        {
+            try
+            {
+                var host = (e.HttpClient.Request.RequestUri.Host ?? "").ToLowerInvariant();
+                e.DecryptSsl = IsYouTubeHost(host);
+            }
+            catch (Exception ex)
+            {
+                e.DecryptSsl = false;
+                Logger.Error("PROXY", "tunnel host check failed; passing through", ex);
+            }
+            return Task.CompletedTask;
         }
 
         private const string RootCertName = "Ceprkac YouTube Filter";
@@ -154,7 +229,7 @@ namespace Ceprkac
                     store.Close();
                     if (found.Count > 0) return true;
                 }
-                catch { }
+                catch (Exception ex) { Logger.Error("PROXY", $"Reading {loc} Root store", ex); }
             }
             return false;
         }
@@ -173,7 +248,7 @@ namespace Ceprkac
                 store.Add(root);
                 store.Close();
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("PROXY", "Adding root to CurrentUser store", ex); }
         }
 
         // Installer entry point (run elevated): generate the proxy root cert if needed and add
@@ -182,10 +257,14 @@ namespace Ceprkac
         {
             try
             {
+                MigrateLegacyRootKey();
                 var proxy = new ProxyServer(userTrustRootCertificate: false);
-                proxy.CertificateManager.RootCertificateName = RootCertName;
-                proxy.CertificateManager.RootCertificateIssuerName = "Ceprkac";
-                proxy.CertificateManager.CreateRootCertificate(persistToFile: true);
+                ConfigureCertificateManager(proxy);
+                if (File.Exists(RootPfxPath))
+                    proxy.CertificateManager.LoadRootCertificate();
+                if (proxy.CertificateManager.RootCertificate == null)
+                    proxy.CertificateManager.CreateRootCertificate(persistToFile: true);
+                LockDownKeyFile(RootPfxPath);
                 var root = proxy.CertificateManager.RootCertificate;
                 if (root == null) return;
                 using var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
@@ -209,6 +288,11 @@ namespace Ceprkac
                 store.Close();
             }
             catch { }
+            // The key is useless once the root is untrusted; remove it and any legacy copy.
+            foreach (var p in new[] { RootPfxPath, LegacyRootPfxPath })
+            {
+                try { if (File.Exists(p)) File.Delete(p); } catch { }
+            }
         }
 
         private static bool IsYouTubeHost(string host) =>
@@ -248,12 +332,12 @@ namespace Ceprkac
                         foreach (var name in new[] { "content-security-policy", "content-security-policy-report-only" })
                             while (resp.Headers.HeaderExists(name)) resp.Headers.RemoveHeader(name);
                     }
-                    catch { }
+                    catch (Exception ex) { Logger.Error("PROXY", $"removing CSP on {path}", ex); }
                 }
 
                 string body;
                 try { body = await e.GetResponseBodyAsString().ConfigureAwait(false); }
-                catch { return; }
+                catch (Exception ex) { Logger.Error("PROXY", $"reading body of {path}", ex); return; }
                 if (string.IsNullOrEmpty(body)) return;
 
                 string modified;

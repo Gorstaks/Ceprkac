@@ -22,17 +22,28 @@ namespace Ceprkac
     {
         private void Core_DownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
         {
-            // Hide WebView2's default save UI (often suggests a dummy "aaaa" name for
-            // Save image as) and defer until our dialog has actually set the path.
+            // Hide WebView2's download flyout; Ceprkac shows its own Save dialog.
+            //
+            // Do NOT take a deferral and do NOT assign e.ResultFilePath later. WebView2 keeps
+            // receiving the body while the event is deferred; on a fast connection ~100 MB is
+            // buffered by the time the user clicks Save, and completing the deferral then fails
+            // the download with FileFailed at 0 bytes (reproduced with the 369 MB Kiro
+            // installer, with and without a path change). Instead the download starts at once
+            // into WebView2's suggested path, the Save dialog runs alongside it, and the
+            // finished file is moved to the chosen path (or deleted if the user cancels).
             e.Handled = true;
-            var deferral = e.GetDeferral();
             var op = e.DownloadOperation;
+            var writtenPath = e.ResultFilePath;
+            Logger.Log("DOWNLOAD", $"Starting: uri={op.Uri} mime={op.MimeType} total={op.TotalBytesToReceive} writing={writtenPath}");
+            var destination = new TaskCompletionSource<string?>();
+            WatchWebViewDownload(op, writtenPath, destination.Task);
+
             void Prompt()
             {
                 try
                 {
-                    if (IsDisposed) { e.Cancel = true; return; }
-                    var filename = SuggestDownloadFileName(e.ResultFilePath, op.Uri);
+                    if (IsDisposed) { destination.TrySetResult(null); return; }
+                    var filename = SuggestDownloadFileName(writtenPath, op.Uri);
                     using var dialog = new SaveFileDialog
                     {
                         FileName = filename,
@@ -43,43 +54,38 @@ namespace Ceprkac
                     };
                     try
                     {
-                        var dir = Path.GetDirectoryName(e.ResultFilePath);
+                        var dir = Path.GetDirectoryName(writtenPath);
                         if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
                             dialog.InitialDirectory = dir;
                     }
                     catch { }
                     if (dialog.ShowDialog(this) != DialogResult.OK)
                     {
-                        e.Cancel = true;
-                        statusLabel.Text = "Download canceled.";
+                        Logger.Log("DOWNLOAD", "Canceled by user in save dialog");
+                        destination.TrySetResult(null);
                         return;
                     }
-                    e.ResultFilePath = dialog.FileName;
-                    WatchWebViewDownload(op, dialog.FileName);
+                    Logger.Log("DOWNLOAD", $"Destination chosen: {dialog.FileName}");
+                    destination.TrySetResult(dialog.FileName);
                 }
                 catch (Exception ex)
                 {
-                    e.Cancel = true;
-                    statusLabel.Text = "Download failed.";
+                    Logger.Error("DOWNLOAD", "prompt failed", ex);
+                    destination.TrySetResult(null);
                     try { MessageBox.Show(this, ex.Message, "Ceprkac", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
-                }
-                finally
-                {
-                    deferral.Complete();
                 }
             }
             try
             {
-                if (!IsHandleCreated || IsDisposed) { e.Cancel = true; deferral.Complete(); return; }
+                if (!IsHandleCreated || IsDisposed) { destination.TrySetResult(null); return; }
                 BeginInvoke(new Action(Prompt));
             }
-            catch
+            catch (Exception ex)
             {
-                e.Cancel = true;
-                deferral.Complete();
+                Logger.Error("DOWNLOAD", "could not show save dialog", ex);
+                destination.TrySetResult(null);
             }
         }
-
         // "Save image as" (and save link/media as) shows Chromium's file picker
         // *before* DownloadStarting. That first pick is discarded, then we would
         // prompt again with WebView2's dummy "aaaa" name. Replace those items so
@@ -127,6 +133,7 @@ namespace Ceprkac
             catch (Exception ex)
             {
                 item.Status = "Interrupted";
+                Logger.Error("DOWNLOAD", $"SaveUrl interrupted: {item.Filename} uri={uri} received={item.Received}", ex);
                 statusLabel.Text = $"Download interrupted: {item.Filename}";
                 try { MessageBox.Show(this, $"Could not save file:\r\n{ex.Message}", "Ceprkac", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
             }
@@ -161,37 +168,65 @@ namespace Ceprkac
                 var raw = await core.ExecuteScriptAsync("navigator.userAgent");
                 ua = JsonSerializer.Deserialize<string>(raw);
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("DOWNLOAD", "Reading navigator.userAgent", ex); }
 
-            var cookieParts = new List<string>();
+            string? referer = null;
             try
             {
-                foreach (var c in await core.CookieManager.GetCookiesAsync(uri))
-                    cookieParts.Add(c.Name + "=" + c.Value);
+                var src = core.Source;
+                if (!string.IsNullOrEmpty(src) && src.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    referer = src;
             }
             catch { }
 
+            // Redirects are followed by hand. With automatic redirects, .NET Framework re-sends
+            // a manually set Cookie header to whatever host the redirect points at, leaking
+            // one site's cookies to another. Each hop gets only the cookies WebView2 would send
+            // to that exact URL.
             using var handler = new HttpClientHandler
             {
                 UseCookies = false,
+                AllowAutoRedirect = false,
                 AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate,
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
-            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-            if (!string.IsNullOrEmpty(ua))
-                req.Headers.TryAddWithoutValidation("User-Agent", ua);
-            try
+            var current = new Uri(uri);
+            HttpResponseMessage? resp = null;
+            for (int hop = 0; ; hop++)
             {
-                var referer = core.Source;
-                if (!string.IsNullOrEmpty(referer) && referer.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                if (hop > 10) throw new InvalidOperationException("Too many redirects.");
+                if (current.Scheme != Uri.UriSchemeHttp && current.Scheme != Uri.UriSchemeHttps)
+                    throw new InvalidOperationException($"Refusing redirect to {current.Scheme}: URL.");
+                using var req = new HttpRequestMessage(HttpMethod.Get, current);
+                if (!string.IsNullOrEmpty(ua))
+                    req.Headers.TryAddWithoutValidation("User-Agent", ua);
+                if (referer != null)
                     req.Headers.TryAddWithoutValidation("Referer", referer);
-            }
-            catch { }
-            if (cookieParts.Count > 0)
-                req.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookieParts));
-            req.Headers.TryAddWithoutValidation("Accept", "*/*");
+                var cookieParts = new List<string>();
+                try
+                {
+                    foreach (var c in await core.CookieManager.GetCookiesAsync(current.AbsoluteUri))
+                        cookieParts.Add(c.Name + "=" + c.Value);
+                }
+                catch (Exception ex) { Logger.Error("DOWNLOAD", $"Reading cookies for {current.Host}", ex); }
+                if (cookieParts.Count > 0)
+                    req.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookieParts));
+                req.Headers.TryAddWithoutValidation("Accept", "*/*");
 
-            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                int code = (int)resp.StatusCode;
+                if (code >= 300 && code < 400 && resp.Headers.Location != null)
+                {
+                    var next = resp.Headers.Location.IsAbsoluteUri ? resp.Headers.Location : new Uri(current, resp.Headers.Location);
+                    Logger.Log("DOWNLOAD", $"Redirect {code}: {current.Host} -> {next.Host}");
+                    resp.Dispose();
+                    resp = null;
+                    current = next;
+                    continue;
+                }
+                break;
+            }
+            using var _resp = resp;
             resp.EnsureSuccessStatusCode();
             if (resp.Content.Headers.ContentLength is long len && len > 0)
                 item.Total = len;
@@ -250,12 +285,12 @@ namespace Ceprkac
             File.WriteAllBytes(dest, Convert.FromBase64String(b64));
         }
 
-        private void WatchWebViewDownload(CoreWebView2DownloadOperation op, string path)
+        private void WatchWebViewDownload(CoreWebView2DownloadOperation op, string writtenPath, Task<string?> destination)
         {
             var item = new DownloadItem
             {
-                Filename = Path.GetFileName(path),
-                Path = path,
+                Filename = Path.GetFileName(writtenPath),
+                Path = writtenPath,
                 Url = op.Uri ?? "",
                 Status = "Downloading",
             };
@@ -263,6 +298,21 @@ namespace Ceprkac
             if (downloads.Count > 40) downloads.RemoveRange(0, downloads.Count - 40);
             statusLabel.Text = $"Downloading {item.Filename}...";
             RefreshDownloadsButton();
+
+            // User canceled the Save dialog while the download is still running: stop it.
+            _ = destination.ContinueWith(t =>
+            {
+                if (t.Result != null) return;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        try { if (op.State == CoreWebView2DownloadState.InProgress) op.Cancel(); } catch { }
+                    }));
+                }
+                catch { }
+            }, TaskScheduler.Default);
+
             op.BytesReceivedChanged += (_, _) => BeginInvoke(() =>
             {
                 if (item.Status != "Downloading") return;
@@ -276,20 +326,71 @@ namespace Ceprkac
             {
                 if (op.State == CoreWebView2DownloadState.Completed)
                 {
-                    item.Status = "Complete";
                     if (item.Total <= 0) item.Total = item.Received;
-                    statusLabel.Text = $"Download complete: {item.Filename}";
-                    SaveDownloads();
-                    RefreshDownloadsButton();
+                    string src = writtenPath;
+                    try { if (!string.IsNullOrEmpty(op.ResultFilePath)) src = op.ResultFilePath; } catch { }
+                    Logger.Log("DOWNLOAD", $"Complete: {src} bytes={item.Received}");
+                    _ = FinishDownloadAsync(item, src, destination);
                 }
                 else if (op.State == CoreWebView2DownloadState.Interrupted)
                 {
-                    item.Status = "Interrupted";
-                    statusLabel.Text = $"Download interrupted: {item.Filename}";
+                    string reason = "";
+                    try { reason = op.InterruptReason.ToString(); } catch { }
+                    bool userCanceled = destination.IsCompleted && destination.Result == null;
+                    item.Status = userCanceled ? "Canceled" : "Interrupted";
+                    Logger.Log("DOWNLOAD", $"{item.Status}: {item.Filename} reason={reason} received={op.BytesReceived}/{op.TotalBytesToReceive} uri={op.Uri}");
+                    statusLabel.Text = userCanceled ? "Download canceled." : $"Download interrupted: {item.Filename}";
                     SaveDownloads();
                     RefreshDownloadsButton();
                 }
             });
+        }
+        // Waits for the Save dialog answer (the download may finish first), then moves the
+        // file from where WebView2 wrote it to the chosen path, or deletes it if the user
+        // canceled. The move runs off the UI thread because a move across drives is a copy.
+        private async Task FinishDownloadAsync(DownloadItem item, string src, Task<string?> destination)
+        {
+            if (!destination.IsCompleted) statusLabel.Text = $"Downloaded {item.Filename} - choose where to save it.";
+            var dest = await destination;
+            if (dest == null)
+            {
+                try { await Task.Run(() => { if (File.Exists(src)) File.Delete(src); }); }
+                catch (Exception ex) { Logger.Error("DOWNLOAD", $"Deleting canceled download {src}", ex); }
+                Logger.Log("DOWNLOAD", $"Canceled after completion; deleted {src}");
+                if (IsDisposed) return;
+                item.Status = "Canceled";
+                statusLabel.Text = "Download canceled.";
+                SaveDownloads();
+                RefreshDownloadsButton();
+                return;
+            }
+            item.Path = dest;
+            item.Filename = Path.GetFileName(dest);
+            bool samePath = string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase);
+            if (!samePath)
+            {
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        // The Save dialog already asked the user to confirm overwriting.
+                        if (File.Exists(dest)) File.Delete(dest);
+                        File.Move(src, dest);
+                    });
+                    Logger.Log("DOWNLOAD", $"Moved {src} -> {dest}");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("DOWNLOAD", $"Move {src} -> {dest} failed; keeping original location", ex);
+                    item.Path = src;
+                    item.Filename = Path.GetFileName(src);
+                }
+            }
+            if (IsDisposed) return;
+            item.Status = "Complete";
+            statusLabel.Text = $"Download complete: {item.Filename}";
+            SaveDownloads();
+            RefreshDownloadsButton();
         }
 
         private static string SuggestDownloadFileName(string? resultFilePath, string? uri)
@@ -385,7 +486,7 @@ namespace Ceprkac
                 {
                     ForeColor = Color.White, BackColor = Theme.ActiveTab,
                 };
-                mi.Click += (_, _) => { try { if (File.Exists(itemDl.Path)) Process.Start(new ProcessStartInfo(itemDl.Path) { UseShellExecute = true }); } catch { } };
+                mi.Click += (_, _) => { try { if (File.Exists(itemDl.Path)) Process.Start(new ProcessStartInfo(itemDl.Path) { UseShellExecute = true }); } catch (Exception ex) { Logger.Error("DOWNLOAD", $"Opening {itemDl.Path}", ex); } };
                 downloadsMenu.Items.Add(mi);
             }
             downloadsMenu.Items.Add(new ToolStripSeparator());
@@ -412,7 +513,7 @@ namespace Ceprkac
                     downloads.Add(d);
                 }
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("DOWNLOAD", $"Loading {downloadsFile}", ex); }
         }
 
         private void SaveDownloads()
@@ -423,7 +524,7 @@ namespace Ceprkac
                 var done = doneAll.Skip(Math.Max(0, doneAll.Count - 40)).ToList();
                 File.WriteAllText(downloadsFile, JsonSerializer.Serialize(done, new JsonSerializerOptions { WriteIndented = true }));
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("DOWNLOAD", $"Saving {downloadsFile}", ex); }
         }
 
     }

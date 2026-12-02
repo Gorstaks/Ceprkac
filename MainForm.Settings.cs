@@ -247,7 +247,7 @@ namespace Ceprkac
                 Bounds = new Rectangle(x, y, Math.Max(600, w), Math.Max(400, h));
                 if (max) WindowState = FormWindowState.Maximized;
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("SETTINGS", $"Loading window state from {configFile}", ex); }
         }
 
         private void SaveWindowState()
@@ -261,7 +261,7 @@ namespace Ceprkac
                 }, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(configFile, json);
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("SETTINGS", $"Saving window state to {configFile}", ex); }
         }
 
 
@@ -293,7 +293,7 @@ namespace Ceprkac
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("SETTINGS", $"Loading {settingsFile}", ex); }
         }
 
         private void SaveSettings()
@@ -306,7 +306,7 @@ namespace Ceprkac
                     $"searchurl={searchUrlTemplate}",
                 });
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("SETTINGS", $"Saving {settingsFile}", ex); }
         }
 
         private void ShowSearchEnginePicker()

@@ -560,6 +560,8 @@ namespace Ceprkac
                 {
                     var envOpts = new CoreWebView2EnvironmentOptions(
                         "--no-first-run --disable-background-networking --disable-features=msSmartScreenProtection" + proxyArg);
+                    // Required for loading the bundled GSecurity Ad Shield extension.
+                    envOpts.AreBrowserExtensionsEnabled = true;
                     sharedEnvironment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
                 }
                 catch (Exception createEx)
@@ -1095,6 +1097,8 @@ namespace Ceprkac
                 await webView.EnsureCoreWebView2Async(sharedEnvironment);
                 var core = webView.CoreWebView2;
                 if (core != null)
+                    await EnsureAdShieldExtensionAsync(core);
+                if (core != null)
                 {
                     // Use WebView2's native autofill, password save, accelerator keys
                     // and status bar - explicit so the intent is clear and --disable-sync
@@ -1378,6 +1382,8 @@ namespace Ceprkac
             _ = webView.Handle;
             await webView.EnsureCoreWebView2Async(sharedEnvironment);
             var core = webView.CoreWebView2;
+            if (core != null)
+                await EnsureAdShieldExtensionAsync(core);
             if (core != null)
             {
                 core.Settings.IsGeneralAutofillEnabled = true;

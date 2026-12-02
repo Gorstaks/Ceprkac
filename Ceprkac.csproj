@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>0.9.6</Version>
+    <Version>0.9.7</Version>
     <AssemblyName>Ceprkac</AssemblyName>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
@@ -22,5 +22,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="blocklist.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Extensions\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

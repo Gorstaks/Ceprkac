@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -68,7 +68,7 @@ namespace Ceprkac
                 savedCards.Clear();
                 foreach (var c in ParseCardJson(json)) savedCards.Add(c);
             }
-            catch { /* corrupted or wrong user - ignore */ }
+            catch (Exception ex) { Logger.Error("CARDS", "LoadCards (corrupted or wrong user)", ex); }
         }
 
         private void SaveCards()
@@ -93,7 +93,7 @@ namespace Ceprkac
                 var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(sb.ToString()), null, DataProtectionScope.CurrentUser);
                 File.WriteAllBytes(cardsFile, encrypted);
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("CARDS", "SaveCards", ex); }
         }
 
         //  Addresses / contact profiles - DPAPI at rest 
@@ -107,7 +107,7 @@ namespace Ceprkac
                 savedAddresses.Clear();
                 foreach (var a in ParseAddressJson(json)) savedAddresses.Add(a);
             }
-            catch { /* corrupted or wrong user - ignore */ }
+            catch (Exception ex) { Logger.Error("ADDRESSES", "LoadAddresses (corrupted or wrong user)", ex); }
         }
 
         private void SaveAddresses()
@@ -136,31 +136,24 @@ namespace Ceprkac
                 var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(sb.ToString()), null, DataProtectionScope.CurrentUser);
                 File.WriteAllBytes(addressesFile, encrypted);
             }
-            catch { }
+            catch (Exception ex) { Logger.Error("ADDRESSES", "SaveAddresses", ex); }
         }
 
         private static List<SavedCard> ParseCardJson(string json)
         {
             var list = new List<SavedCard>();
-            int pos = 0;
-            while (pos < json.Length)
+            foreach (var d in ReadJsonObjects(json, "label", "name", "num", "em", "ey", "cvc"))
             {
-                int objStart = json.IndexOf('{', pos);
-                if (objStart < 0) break;
-                int objEnd = json.IndexOf('}', objStart);
-                if (objEnd < 0) break;
-                string obj = json.Substring(objStart + 1, objEnd - objStart - 1);
                 var card = new SavedCard
                 {
-                    Label = ExtractJsonValue(obj, "label"),
-                    CardholderName = ExtractJsonValue(obj, "name"),
-                    Number = ExtractJsonValue(obj, "num"),
-                    ExpMonth = ExtractJsonValue(obj, "em"),
-                    ExpYear = ExtractJsonValue(obj, "ey"),
-                    Cvc = ExtractJsonValue(obj, "cvc"),
+                    Label = d["label"],
+                    CardholderName = d["name"],
+                    Number = d["num"],
+                    ExpMonth = d["em"],
+                    ExpYear = d["ey"],
+                    Cvc = d["cvc"],
                 };
                 if (!string.IsNullOrEmpty(card.Number)) list.Add(card);
-                pos = objEnd + 1;
             }
             return list;
         }
@@ -168,29 +161,22 @@ namespace Ceprkac
         private static List<SavedAddress> ParseAddressJson(string json)
         {
             var list = new List<SavedAddress>();
-            int pos = 0;
-            while (pos < json.Length)
+            foreach (var d in ReadJsonObjects(json, "label", "name", "email", "phone", "l1", "l2", "city", "state", "zip", "country"))
             {
-                int objStart = json.IndexOf('{', pos);
-                if (objStart < 0) break;
-                int objEnd = json.IndexOf('}', objStart);
-                if (objEnd < 0) break;
-                string obj = json.Substring(objStart + 1, objEnd - objStart - 1);
                 var addr = new SavedAddress
                 {
-                    Label = ExtractJsonValue(obj, "label"),
-                    FullName = ExtractJsonValue(obj, "name"),
-                    Email = ExtractJsonValue(obj, "email"),
-                    Phone = ExtractJsonValue(obj, "phone"),
-                    Line1 = ExtractJsonValue(obj, "l1"),
-                    Line2 = ExtractJsonValue(obj, "l2"),
-                    City = ExtractJsonValue(obj, "city"),
-                    State = ExtractJsonValue(obj, "state"),
-                    PostalCode = ExtractJsonValue(obj, "zip"),
-                    Country = ExtractJsonValue(obj, "country"),
+                    Label = d["label"],
+                    FullName = d["name"],
+                    Email = d["email"],
+                    Phone = d["phone"],
+                    Line1 = d["l1"],
+                    Line2 = d["l2"],
+                    City = d["city"],
+                    State = d["state"],
+                    PostalCode = d["zip"],
+                    Country = d["country"],
                 };
                 if (!string.IsNullOrEmpty(addr.FullName) || !string.IsNullOrEmpty(addr.Line1)) list.Add(addr);
-                pos = objEnd + 1;
             }
             return list;
         }
@@ -1506,13 +1492,63 @@ namespace Ceprkac
 
         private static string EscapeJson(string s)
         {
-            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
+            var sb = new StringBuilder(s.Length + 8);
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
 
         private static List<SavedCredential> ParseCredentialJson(string json)
         {
             var list = new List<SavedCredential>();
-            // Minimal JSON array parser for our known format
+            foreach (var d in ReadJsonObjects(json, "u", "n", "p"))
+            {
+                if (!string.IsNullOrEmpty(d["u"]) && !string.IsNullOrEmpty(d["n"]))
+                    list.Add(new SavedCredential { Url = d["u"], Username = d["n"], Password = d["p"] });
+            }
+            return list;
+        }
+
+        // Reads an array of flat string objects with System.Text.Json so values that contain
+        // '}', quotes, backslashes or control characters round-trip correctly. Every requested
+        // key is present in the result (empty string when missing). Files that are not valid
+        // JSON fall back to the old hand-rolled scanner.
+        private static List<Dictionary<string, string>> ReadJsonObjects(string json, params string[] keys)
+        {
+            var result = new List<Dictionary<string, string>>();
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                    throw new FormatException("Expected a JSON array.");
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Object) continue;
+                    var d = new Dictionary<string, string>();
+                    foreach (var k in keys)
+                        d[k] = el.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "") : "";
+                    result.Add(d);
+                }
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("JSON", "Strict parse failed, using legacy parser", ex);
+            }
+            result.Clear();
             int pos = 0;
             while (pos < json.Length)
             {
@@ -1521,16 +1557,12 @@ namespace Ceprkac
                 int objEnd = json.IndexOf('}', objStart);
                 if (objEnd < 0) break;
                 string obj = json.Substring(objStart + 1, objEnd - objStart - 1);
-
-                string url = ExtractJsonValue(obj, "u");
-                string user = ExtractJsonValue(obj, "n");
-                string pwd = ExtractJsonValue(obj, "p");
-                if (!string.IsNullOrEmpty(url) && !string.IsNullOrEmpty(user))
-                    list.Add(new SavedCredential { Url = url, Username = user, Password = pwd });
-
+                var d = new Dictionary<string, string>();
+                foreach (var k in keys) d[k] = ExtractJsonValue(obj, k);
+                result.Add(d);
                 pos = objEnd + 1;
             }
-            return list;
+            return result;
         }
 
         private static string ExtractJsonValue(string obj, string key)

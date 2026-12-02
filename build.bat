@@ -2,11 +2,17 @@
 setlocal
 cd /d "%~dp0"
 
-set "VERSION=0.9.6"
+set "VERSION=0.9.7"
 
 echo Building Ceprkac v%VERSION%...
 echo.
 
+echo Step 0: Syncing GSecurity Ad Shield extension (if sibling repo exists)...
+if exist "..\GSecurity-Ad-Shield\manifest.json" (
+  robocopy "..\GSecurity-Ad-Shield" "Extensions\GSecurityAdShield" manifest.json background.js rules.json main-world.js content.js content-cosmetic.js content-generic.js content-sites.js blocklist.txt /NJH /NJS /NP >nul
+  robocopy "..\GSecurity-Ad-Shield\icons" "Extensions\GSecurityAdShield\icons" *.png /NJH /NJS /NP >nul
+)
+echo.
 echo Step 1: Publishing application (framework-dependent net48, small installer)...
 dotnet publish Ceprkac.csproj -c Release -o bin\publish
 if errorlevel 1 goto error
