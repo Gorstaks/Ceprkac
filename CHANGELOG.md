@@ -1,4 +1,8 @@
 # Changelog
+## 0.9.8 - 2026-12-03
+Installer: `Ceprkac-0.9.8-Setup.exe`
+### Downloads
+- **Downloads are never deleted or overwritten.** The Save dialog no longer asks about overwriting: WebView2 is already writing the download to the suggested path, so the prompt always fired, and answering No then cancelling made Ceprkac delete the download. If the name you pick is taken, the file is saved as `name (1).ext` instead of replacing the existing one. Cancelling after a download finished keeps the file where WebView2 wrote it.
 
 ## 0.9.7 - 2026-12-02
 

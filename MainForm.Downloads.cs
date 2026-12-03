@@ -30,7 +30,7 @@ namespace Ceprkac
             // the download with FileFailed at 0 bytes (reproduced with the 369 MB Kiro
             // installer, with and without a path change). Instead the download starts at once
             // into WebView2's suggested path, the Save dialog runs alongside it, and the
-            // finished file is moved to the chosen path (or deleted if the user cancels).
+            // finished file is moved to the chosen path. Ceprkac never deletes or overwrites files.
             e.Handled = true;
             var op = e.DownloadOperation;
             var writtenPath = e.ResultFilePath;
@@ -50,7 +50,10 @@ namespace Ceprkac
                         Filter = "All Files|*.*",
                         Title = "Save Download",
                         RestoreDirectory = true,
-                        OverwritePrompt = true,
+                        // The download is already being written to the suggested path, so that
+                        // file always exists and the prompt would be wrong. Name clashes are
+                        // resolved in FinishDownloadAsync by choosing a free name; nothing is overwritten.
+                        OverwritePrompt = false,
                     };
                     try
                     {
@@ -354,9 +357,9 @@ namespace Ceprkac
             var dest = await destination;
             if (dest == null)
             {
-                try { await Task.Run(() => { if (File.Exists(src)) File.Delete(src); }); }
-                catch (Exception ex) { Logger.Error("DOWNLOAD", $"Deleting canceled download {src}", ex); }
-                Logger.Log("DOWNLOAD", $"Canceled after completion; deleted {src}");
+                // Ceprkac never deletes files: a download that finished before the dialog was
+                // canceled stays where WebView2 wrote it.
+                Logger.Log("DOWNLOAD", $"Canceled after completion; kept {src}");
                 if (IsDisposed) return;
                 item.Status = "Canceled";
                 statusLabel.Text = "Download canceled.";
@@ -364,19 +367,16 @@ namespace Ceprkac
                 RefreshDownloadsButton();
                 return;
             }
+            bool samePath = string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase);
+            if (!samePath) dest = GetUnusedPath(dest);
             item.Path = dest;
             item.Filename = Path.GetFileName(dest);
-            bool samePath = string.Equals(Path.GetFullPath(src), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase);
             if (!samePath)
             {
                 try
                 {
-                    await Task.Run(() =>
-                    {
-                        // The Save dialog already asked the user to confirm overwriting.
-                        if (File.Exists(dest)) File.Delete(dest);
-                        File.Move(src, dest);
-                    });
+                    // File.Move throws when dest exists, so an existing file is never replaced.
+                    await Task.Run(() => File.Move(src, dest));
                     Logger.Log("DOWNLOAD", $"Moved {src} -> {dest}");
                 }
                 catch (Exception ex)
@@ -391,6 +391,21 @@ namespace Ceprkac
             statusLabel.Text = $"Download complete: {item.Filename}";
             SaveDownloads();
             RefreshDownloadsButton();
+        }
+
+        // Returns path if nothing exists there, otherwise "name (1).ext", "name (2).ext", ...
+        private static string GetUnusedPath(string path)
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return path;
+            var dir = Path.GetDirectoryName(path) ?? "";
+            var stem = Path.GetFileNameWithoutExtension(path);
+            var ext = Path.GetExtension(path);
+            for (int i = 1; i < 10000; i++)
+            {
+                var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
+                if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+            }
+            return path;
         }
 
         private static string SuggestDownloadFileName(string? resultFilePath, string? uri)
