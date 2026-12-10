@@ -3,8 +3,8 @@
 
     "manifest_version":  3,
     "name":  "GSecurity Ad Shield",
-    "version": "1.6.0",
-    "description":  "Block ads, trackers, and adult ad networks. Protects YouTube embeds on forums; keeps normal video playback working.",
+    "version": "1.7.0",
+    "description":  "Blocks ads, trackers, malware, phishing, crypto miners and ClickFix clipboard attacks. Keeps YouTube embeds and playback working.",
     "minimum_chrome_version":  "114",
     "permissions":  [
                         "declarativeNetRequest",
@@ -19,6 +19,16 @@
                                                                "id":  "ruleset_1",
                                                                "enabled":  true,
                                                                "path":  "rules.json"
+                                                           },
+                                                           {
+                                                               "id":  "threats",
+                                                               "enabled":  true,
+                                                               "path":  "threats.json"
+                                                           },
+                                                           {
+                                                               "id":  "adlist",
+                                                               "enabled":  true,
+                                                               "path":  "adlist.json"
                                                            }
                                                        ]
                                 },
@@ -26,6 +36,18 @@
                        "service_worker":  "background.js"
                    },
     "content_scripts":  [
+                            {
+                                "matches":  [
+                                                "\u003call_urls\u003e"
+                                            ],
+                                "js":  [
+                                           "guard-main.js"
+                                       ],
+                                "run_at":  "document_start",
+                                "all_frames":  true,
+                                "match_about_blank":  true,
+                                "world":  "MAIN"
+                            },
                             {
                                 "matches":  [
                                                 "\u003call_urls\u003e"

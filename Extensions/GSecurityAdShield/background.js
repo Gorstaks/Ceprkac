@@ -123,10 +123,11 @@ async function ensureRules() {
     });
   });
 
+  addRules.push(...guardRules());
   try {
     const existing = await chrome.declarativeNetRequest.getDynamicRules();
     const removeRuleIds = existing
-      .filter((r) => r.id >= 100000 && r.id < 101000)
+      .filter((r) => r.id >= 100000 && r.id < 300000)
       .map((r) => r.id);
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds,
@@ -134,5 +135,114 @@ async function ensureRules() {
     });
   } catch (_) {}
 }
+
+/**
+ * Rules for miners, local-network probing, and throwaway-TLD third-party code.
+ * IDs 200000-299999.
+ */
+function guardRules() {
+  const rules = [];
+  let id = 200000;
+  const allTypes = [
+    "sub_frame", "script", "image", "xmlhttprequest", "ping",
+    "media", "object", "websocket", "other",
+  ];
+
+  /* In-browser cryptominers and their proxy/pool hosts */
+  const miners = [
+    "coinhive.com", "coin-hive.com", "authedmine.com", "crypto-loot.com", "cryptoloot.com",
+    "webminepool.com", "jsecoin.com", "minero.cc", "coinimp.com", "coinerra.com",
+    "minemytraffic.com", "ppoi.org", "mataharirama.xyz", "monerominer.rocks", "webmine.pro",
+    "2giga.link", "minr.pw", "browsermine.com", "coinblind.com", "papoto.com",
+    "afminer.com", "freecontent.bid", "cnhv.co", "coin-have.com", "miner.pr0gramm.com",
+    "mine.nahnoji.cz", "monero-miner.com", "webmr.net", "hashing.win", "rocks.io",
+    "supportxmr.com", "minexmr.com", "nanopool.org", "moneroocean.stream", "2miners.com",
+    "f2pool.com", "hashvault.pro", "xmrig.com",
+  ];
+  for (const h of miners) {
+    rules.push({
+      id: id++, priority: 60, action: { type: "block" },
+      condition: { urlFilter: "||" + h, resourceTypes: allTypes },
+    });
+  }
+  /* Mining script names */
+  for (const p of ["/coinhive.min.js", "/cryptonight.wasm", "/cn.wasm", "/miner.min.js", "/xmrig.js", "/deepMiner.js", "/webmr.js", "/lib/cryptonight"]) {
+    rules.push({
+      id: id++, priority: 60, action: { type: "block" },
+      condition: { urlFilter: p, resourceTypes: ["script", "xmlhttprequest", "other", "sub_frame"] },
+    });
+  }
+
+  /* Public web pages probing loopback services (port scans, local-agent abuse).
+     Common legitimate local-agent sites are excluded. LAN ranges are left alone
+     so router and NAS pages keep working. */
+  const localOk = [
+    "localhost", "127.0.0.1", "zoom.us", "zoom.com", "discord.com", "spotify.com", "1password.com",
+    "bitwarden.com", "dashlane.com", "lastpass.com", "plex.tv", "microsoft.com", "live.com",
+    "office.com", "microsoftonline.com", "google.com", "steampowered.com", "epicgames.com",
+    "ubisoft.com", "ea.com", "battle.net", "logitech.com", "razer.com", "nvidia.com",
+  ];
+  rules.push({
+    id: id++, priority: 60, action: { type: "block" },
+    condition: {
+      regexFilter: "^(?:https?|wss?)://(?:localhost|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|\\[::1\\]|0\\.0\\.0\\.0)(?::\\d+)?(?:/|$)",
+      resourceTypes: ["xmlhttprequest", "websocket", "ping", "script", "image", "other", "sub_frame"],
+      domainType: "thirdParty",
+      excludedInitiatorDomains: localOk,
+    },
+  });
+
+  /* Third-party scripts and frames from throwaway TLDs favored by malvertising and phishing kits */
+  rules.push({
+    id: id++, priority: 55, action: { type: "block" },
+    condition: {
+      regexFilter: "^https?://[^/?#]+\\.(?:top|click|monster|cyou|icu|rest|buzz|gq|cf|tk|ml|ga|zip|mov|sbs|cfd|bond|lol)(?::\\d+)?(?:/|$)",
+      resourceTypes: ["script", "sub_frame", "object", "xmlhttprequest"],
+      domainType: "thirdParty",
+    },
+  });
+
+  /* Global Privacy Control header on every request */
+  rules.push({
+    id: id++, priority: 1,
+    action: {
+      type: "modifyHeaders",
+      requestHeaders: [{ header: "Sec-GPC", operation: "set", value: "1" }],
+    },
+    condition: {
+      resourceTypes: ["main_frame", "sub_frame", "xmlhttprequest", "script", "image", "media", "other"],
+    },
+  });
+
+  /* Third-party beacons and <a ping> (tracking-only channel) */
+  rules.push({
+    id: id++, priority: 55, action: { type: "block" },
+    condition: { resourceTypes: ["ping"], domainType: "thirdParty" },
+  });
+
+  /* Strip tracking parameters from navigations */
+  const trackingParams = [
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+    "utm_name", "utm_reader", "utm_referrer", "utm_social", "utm_brand",
+    "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
+    "twclid", "ttclid", "li_fat_id", "mc_eid", "mc_cid", "igshid", "_hsenc", "_hsmi",
+    "mkt_tok", "oly_anon_id", "oly_enc_id", "vero_id", "rb_clickid", "s_cid", "ef_id",
+  ];
+  rules.push({
+    id: id++, priority: 40,
+    action: {
+      type: "redirect",
+      redirect: { transform: { queryTransform: { removeParams: trackingParams } } },
+    },
+    condition: {
+      /* Must match only parameters listed in trackingParams, or the redirect would loop */
+      regexFilter: "[?&](?:utm_(?:source|medium|campaign|term|content|id|name|reader|referrer|social|brand)|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|yclid|twclid|ttclid|li_fat_id|mc_eid|mc_cid|igshid|_hsenc|_hsmi|mkt_tok|oly_anon_id|oly_enc_id|vero_id|rb_clickid|s_cid|ef_id)=",
+      resourceTypes: ["main_frame", "sub_frame"],
+    },
+  });
+
+  return rules;
+}
+
 
 ensureRules().catch(() => {});

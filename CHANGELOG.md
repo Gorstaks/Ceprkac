@@ -1,4 +1,17 @@
 # Changelog
+## 0.9.9 - 2026-12-10
+Installer: `Ceprkac-0.9.9-Setup.exe`
+### Ad blocking and protection
+- **GSecurity Ad Shield 1.7.0 bundled** (was 1.6.0). Ceprkac sees the new version number and replaces its per-user copy of the extension on first start.
+  - **Malware and phishing sites blocked**: about 16,600 known-bad hosts, including when opened directly.
+  - **Larger ad and tracker list**: about 105,000 EasyList, EasyPrivacy and AdGuard domains, blocked when another site loads them.
+  - **ClickFix protection**: pages can no longer put command-line payloads (`powershell -enc`, `mshta`, download-and-run one-liners, fake-CAPTCHA "verification" commands) on the clipboard.
+  - **Crypto-miner blocking**: miner and mining-pool hosts, mining WebSocket traffic, and mining WebAssembly modules.
+  - **Privacy**: Global Privacy Control, tracking parameters (`utm_*`, `fbclid`, `gclid`, ...) removed from links, third-party beacons and pings blocked.
+  - **Scareware guards**: popups, fullscreen, pointer and keyboard lock, "leave this page?" traps and push subscriptions need a click on the page first. Look-alike (punycode) domains show a warning.
+  - **Local-network probing blocked**: public sites cannot reach services on `localhost`.
+- `build.bat` now syncs the new extension files (`guard-main.js`, `threats.json`, `adlist.json`) and reports the right version.
+
 ## 0.9.8 - 2026-12-03
 Installer: `Ceprkac-0.9.8-Setup.exe`
 ### Downloads
