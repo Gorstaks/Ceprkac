@@ -1,6 +1,6 @@
-# Ceprkac
+﻿# Ceprkac
 
-A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/CroatiaSecurity/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
+A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/Gorstaks/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
 
 [![version](https://img.shields.io/badge/version-0.9.9-blue?style=flat-square)](CHANGELOG.md)
 [![.NET](https://img.shields.io/badge/.NET-Framework%204.8-512BD4?style=flat-square)](#requirements)
@@ -71,3 +71,9 @@ All under `%AppData%\Ceprkac`: bookmarks, history, DPAPI passwords, DPAPI paymen
 Authorized defensive, administrative, research, or educational use only. Provided **AS IS**, no warranties. Authors are not liable for damage, data loss, or legal exposure. You are responsible for lawful use. Not affiliated with Google, Microsoft, or Discord.
 
 Built by **Gorstak**
+
+## Release and build dependencies
+
+- **Dependencies:** Windows, .NET Framework 4.8 targeting tools, WebView2 SDK packages restored by MSBuild, and Inno Setup 6 (`ISCC.exe`). The WebView2 Evergreen Runtime is installed on users' machines when needed.
+- **Build:** update the version in `Ceprkac.csproj`, then run `build.bat` from the repository root. It creates the installer under `releases\<version>`.
+- **Publish manually:** install and authenticate GitHub CLI (`gh auth login`), then run `gh release create v<VERSION> <path-to-installer.exe> --title "Ceprkac <VERSION>" --generate-notes`. You can instead create the tag and release in GitHub's Releases page and upload the installer. No workflow runs on push.
