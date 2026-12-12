@@ -7,7 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using Microsoft.Win32;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -290,6 +289,9 @@ namespace Ceprkac
 
         private void WatchWebViewDownload(CoreWebView2DownloadOperation op, string writtenPath, Task<string?> destination)
         {
+            // Queued state notifications can observe the operation as Completed more than
+            // once. Only one callback may finalize/move it or overwrite its history path.
+            bool finalizationStarted = false;
             var item = new DownloadItem
             {
                 Filename = Path.GetFileName(writtenPath),
@@ -329,6 +331,8 @@ namespace Ceprkac
             {
                 if (op.State == CoreWebView2DownloadState.Completed)
                 {
+                    if (finalizationStarted) return;
+                    finalizationStarted = true;
                     if (item.Total <= 0) item.Total = item.Received;
                     string src = writtenPath;
                     try { if (!string.IsNullOrEmpty(op.ResultFilePath)) src = op.ResultFilePath; } catch { }
@@ -375,17 +379,34 @@ namespace Ceprkac
             {
                 try
                 {
-                    // File.Move throws when dest exists, so an existing file is never replaced.
-                    await Task.Run(() => File.Move(src, dest));
+                    // File.Move supports different volumes and never replaces an existing
+                    // destination. The directory chosen in SaveFileDialog should exist, but
+                    // create it if a removable/network location was temporarily unavailable.
+                    await Task.Run(() =>
+                    {
+                        var dir = Path.GetDirectoryName(dest);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        File.Move(src, dest);
+                    });
                     Logger.Log("DOWNLOAD", $"Moved {src} -> {dest}");
                 }
                 catch (Exception ex)
                 {
                     Logger.Error("DOWNLOAD", $"Move {src} -> {dest} failed; keeping original location", ex);
+                    bool sourceStillExists = File.Exists(src);
                     item.Path = src;
                     item.Filename = Path.GetFileName(src);
+                    item.Status = sourceStillExists ? "Saved at original location" : "Missing";
+                    if (!IsDisposed)
+                        statusLabel.Text = sourceStillExists
+                            ? $"Couldn't save to selected folder. File remains at {src}"
+                            : $"Download file disappeared before it could be moved: {src}";
+                    SaveDownloads();
+                    RefreshDownloadsButton();
+                    return;
                 }
             }
+            else Logger.Log("DOWNLOAD", $"Already at selected destination: {dest}");
             if (IsDisposed) return;
             item.Status = "Complete";
             statusLabel.Text = $"Download complete: {item.Filename}";
@@ -493,15 +514,24 @@ namespace Ceprkac
             }
             foreach (var dl in recent)
             {
+                bool missing = dl.Status != "Downloading" && !File.Exists(dl.Path);
                 string extra = dl.Status == "Downloading" && dl.Total > 0
                     ? $"{dl.Received * 100 / Math.Max(dl.Total, 1)}%"
-                    : dl.Status;
+                    : missing ? "File missing" : dl.Status;
                 var itemDl = dl;
                 var mi = new ToolStripMenuItem($"{dl.Filename}  -  {extra}")
                 {
-                    ForeColor = Color.White, BackColor = Theme.ActiveTab,
+                    ForeColor = missing ? Theme.ForeDim : Color.White, BackColor = Theme.ActiveTab,
                 };
-                mi.Click += (_, _) => { try { if (File.Exists(itemDl.Path)) Process.Start(new ProcessStartInfo(itemDl.Path) { UseShellExecute = true }); } catch (Exception ex) { Logger.Error("DOWNLOAD", $"Opening {itemDl.Path}", ex); } };
+                mi.Click += (_, _) =>
+                {
+                    try
+                    {
+                        if (File.Exists(itemDl.Path)) Process.Start(new ProcessStartInfo(itemDl.Path) { UseShellExecute = true });
+                        else MessageBox.Show(this, $"This file is no longer at its recorded location:\r\n{itemDl.Path}\r\n\r\nIt may have been moved or removed. Check your antivirus protection history if you didn't remove it.", "Downloaded file missing", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    catch (Exception ex) { Logger.Error("DOWNLOAD", $"Opening {itemDl.Path}", ex); }
+                };
                 downloadsMenu.Items.Add(mi);
             }
             downloadsMenu.Items.Add(new ToolStripSeparator());
