@@ -238,8 +238,10 @@
 
   /* ── Block ad-related media resources (banner images, Flash, iframes with ad paths) ── */
   /* Intentionally does not match youtube.com / youtube-nocookie.com / youtu.be URLs */
+  /* The ad word must stand alone ("/ads/", "/banner-728/", "-ad-300x250.jpg"). Random ids that merely start
+     with those letters are not ads: "/ad9293787b9a8579/", "i.postimg.cc/AdkX9fQz/", "…-4bda-adb2-….png". */
   const adPathRegex =
-    /(?:\/(?:ads?|banners?|advert|promo|sponsor|tracking|affiliate|click|pop(?:up|under))[\w.-]*\/)|(?:[\/?&_-](?:ad|ads|advert|banner|sponsor|promo|tracking|click|popup)[\w.-]*\.(?:gif|png|jpg|jpeg|webp|svg|swf|html?))|(?:pr_advertising_ads_banner)/i;
+    /(?:\/(?:ads?|banners?|advert(?:s|ising)?|promo|sponsor(?:ed|s)?|tracking|affiliate|click|pop(?:up|under)s?)(?:[-_][\w-]*)?\/)|(?:[\/?&_-](?:ad|ads|advert|banner|sponsor|promo|tracking|click|popup)(?:[-_.][\w.-]*)?\.(?:gif|png|jpg|jpeg|webp|svg|swf|html?)(?:[?#]|$))|(?:pr_advertising_ads_banner)/i;
 
   const scrubAdMedia = () => {
     document.querySelectorAll("img[src], embed[src], object[data], iframe[src], iframe[data-src], a[href]").forEach((el) => {

@@ -1,4 +1,10 @@
 # Changelog
+## 1.0.1 - 2026-12-13
+Installer: `Ceprkac-1.0.1-Setup.exe`
+### Ad blocking
+- **GSecurity Ad Shield 1.8.0 bundled** (was 1.7.0). Ceprkac sees the new version number and replaces its per-user copy of the extension on first start.
+  - **Pictures no longer hidden by mistake**: images and links were hidden when a random id in their address merely started with "ad", "click", "promo" or similar letters. Examples are postimages uploads (`i.postimg.cc/AdkX9fQz/...`), Index.hr photos (`...-adb2-....png`) and trach.info story links (`/hr/a/ad92.../`). Real ad paths such as `/ads/`, `/banner-728x90/` and `site-ad-300x250.jpg` are still hidden.
+
 ## 0.9.9 - 2026-12-10
 Installer: `Ceprkac-0.9.9-Setup.exe`
 ### Ad blocking and protection
