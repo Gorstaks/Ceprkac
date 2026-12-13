@@ -189,7 +189,7 @@ namespace Ceprkac
                 Filter = "CSV Files (*.csv)|*.csv|All Files|*.*",
                 RestoreDirectory = true,
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (ShowShellDialog(dlg) != DialogResult.OK) return;
 
             try
             {

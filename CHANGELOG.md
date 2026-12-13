@@ -1,4 +1,9 @@
 # Changelog
+## 1.0.2 - 2026-12-13
+Installer: `Ceprkac-1.0.2-Setup.exe`
+### Fixes
+- **No more crash in file pickers** (Import Bookmarks, Export Bookmarks, Import Passwords, wallet backup import/export, Save Download). Windows' file picker loads shell add-ins (OneDrive, archivers, antivirus menus) into Ceprkac. The injected-module cleaner unloaded them while the picker was still using them, which crashed Ceprkac inside `shell32.dll`. The cleaner now pauses while a picker is open, and modules the picker loads stay loaded for the rest of the session.
+
 ## 1.0.1 - 2026-12-13
 Installer: `Ceprkac-1.0.1-Setup.exe`
 ### Ad blocking

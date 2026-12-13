@@ -214,7 +214,7 @@ namespace Ceprkac
                 Filter = "Bookmark Files (*.html;*.htm)|*.html;*.htm|All Files|*.*",
                 RestoreDirectory = true,
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (ShowShellDialog(dlg) != DialogResult.OK) return;
 
             try
             {
@@ -403,7 +403,7 @@ namespace Ceprkac
                 FileName = "bookmarks.html",
                 RestoreDirectory = true,
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (ShowShellDialog(dlg) != DialogResult.OK) return;
 
             try
             {

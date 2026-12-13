@@ -296,7 +296,7 @@ namespace Ceprkac
                 FileName = "ceprkac-backup.ceprkac",
                 RestoreDirectory = true,
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (ShowShellDialog(dlg) != DialogResult.OK) return;
 
             var pass = PromptPassphrase("Set a passphrase to encrypt the backup", confirm: true);
             if (pass == null) return;
@@ -327,7 +327,7 @@ namespace Ceprkac
                 Filter = "Ceprkac Backup (*.ceprkac)|*.ceprkac|All Files|*.*",
                 RestoreDirectory = true,
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (ShowShellDialog(dlg) != DialogResult.OK) return;
 
             var pass = PromptPassphrase("Enter the passphrase for this backup", confirm: false);
             if (pass == null) return;

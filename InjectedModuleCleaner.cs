@@ -48,6 +48,16 @@ namespace Ceprkac
         private string _selfDir = "";
         private string _selfImage = "";
 
+        // Windows file/folder pickers load shell extensions (OneDrive, 7-Zip, antivirus context-menu
+        // handlers, preview handlers) into this process. Freeing one while shell32 still uses it crashes
+        // Ceprkac inside shell32.dll (0xc0000005). While a picker is open, and for a short grace period
+        // after it closes, newly mapped in-process modules are trusted for the rest of the session instead
+        // of being unloaded. Keyed by base + path so a different DLL mapped at a reused base is not trusted.
+        private const int ShellDialogGraceMs = 2000;
+        private int _shellDialogDepth;
+        private long _shellTrustUntil; // DateTime.UtcNow.Ticks deadline after the last picker closed, 0 = none
+        private readonly HashSet<string> _shellTrusted = new(StringComparer.Ordinal);
+
         private sealed class ChildState
         {
             public HashSet<IntPtr> Ours { get; } = new();
@@ -73,6 +83,47 @@ namespace Ceprkac
                 _thread.Start();
                 RegisterLdr();
             }
+        }
+
+        /// <summary>
+        /// Call around every Windows common dialog (open/save file, folder picker). Disposing the result
+        /// ends the pause; modules mapped until <see cref="ShellDialogGraceMs"/> after that stay trusted.
+        /// </summary>
+        public IDisposable PauseForShellDialog()
+        {
+            Interlocked.Increment(ref _shellDialogDepth);
+            return new ShellDialogScope(this);
+        }
+
+        private sealed class ShellDialogScope : IDisposable
+        {
+            private InjectedModuleCleaner? _owner;
+            public ShellDialogScope(InjectedModuleCleaner owner) => _owner = owner;
+
+            public void Dispose()
+            {
+                var o = Interlocked.Exchange(ref _owner, null);
+                if (o == null) return;
+                Interlocked.Exchange(ref o._shellTrustUntil,
+                    DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(ShellDialogGraceMs).Ticks);
+                Interlocked.Decrement(ref o._shellDialogDepth);
+            }
+        }
+
+        private bool ShellDialogTrustActive() =>
+            Volatile.Read(ref _shellDialogDepth) > 0
+            || DateTime.UtcNow.Ticks < Interlocked.Read(ref _shellTrustUntil);
+
+        private static string ShellKey(IntPtr h, string path) => h.ToInt64().ToString("X") + "|" + path;
+
+        /// <summary>True if this module must be left alone because a shell dialog brought it in.</summary>
+        private bool IsShellTrusted(IntPtr h, string path)
+        {
+            var key = ShellKey(h, NormalizePath(path));
+            if (_shellTrusted.Contains(key)) return true;
+            if (!ShellDialogTrustActive()) return false;
+            _shellTrusted.Add(key);
+            return true;
         }
 
         public void Stop()
@@ -400,6 +451,7 @@ namespace Ceprkac
                         _ours.Add(item.Base);
                         continue;
                     }
+                    if (IsShellTrusted(item.Base, item.Path)) continue;
                     TryUnloadLocal(item.Base);
                 }
                 catch { }
@@ -420,6 +472,7 @@ namespace Ceprkac
                     continue;
                 }
                 if (NormalizePath(path).Length == 0) continue;
+                if (IsShellTrusted(h, path)) continue;
                 TryUnloadLocal(h);
             }
         }

@@ -62,7 +62,7 @@ namespace Ceprkac
                             dialog.InitialDirectory = dir;
                     }
                     catch { }
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    if (ShowShellDialog(dialog) != DialogResult.OK)
                     {
                         Logger.Log("DOWNLOAD", "Canceled by user in save dialog");
                         destination.TrySetResult(null);
@@ -110,7 +110,7 @@ namespace Ceprkac
                 RestoreDirectory = true,
                 OverwritePrompt = true,
             };
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (ShowShellDialog(dialog) != DialogResult.OK)
             {
                 statusLabel.Text = "Download canceled.";
                 return;
