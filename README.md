@@ -2,11 +2,11 @@
 
 A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/Gorstaks/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
 
-[![version](https://img.shields.io/badge/version-1.0.2-blue?style=flat-square)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-1.0.3-blue?style=flat-square)](CHANGELOG.md)
 [![.NET](https://img.shields.io/badge/.NET-Framework%204.8-512BD4?style=flat-square)](#requirements)
 [![engine](https://img.shields.io/badge/engine-WebView2%20(Chromium)-orange?style=flat-square)](#requirements)
 
-**Download:** [Ceprkac 1.0.2 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
+**Download:** [Ceprkac 1.0.3 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -19,7 +19,7 @@ A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and
 - Passwords (DPAPI) with auto-fill, credential picker, save prompt, and a right-click **Fill password** that works on any site or login popup (including cross-domain OAuth prompts)
 - Combined **Wallet** (address + payment in one profile) with checkout auto-fill; encrypted, portable **Export/Import Passwords & Wallet** (passphrase, PBKDF2 + AES-256) for moving data between machines
 - Full activity/diagnostic log at `%AppData%\Ceprkac\ceprkac.log`
-- Bundled **GSecurity Ad Shield 1.8.0** extension: ad/tracker, malware and phishing blocking, crypto-miner and ClickFix (malicious clipboard command) protection, tracking-parameter stripping
+- Bundled **GSecurity Ad Shield 1.9.0** extension: ad/tracker, malware and phishing blocking, third-party script allowlist (other sites' scripts are blocked unless they come from a known library CDN, captcha, payment, sign-in, video or map host), crypto-miner and ClickFix (malicious clipboard command) protection, tracking-parameter stripping
 - Network + DOM ad blocking (`blocklist.txt`); **YouTube ads removed** via a local filtering proxy that strips ad payloads from the watch page and player response before they reach the page (decrypts only `youtube.com`; all other sites are tunneled untouched)
 - Native WebView2 Ctrl+F find bar, permission dialogs, passkeys, and accelerator keys
 - **Open external app?** confirmation before a site launches a desktop app via a custom URI scheme (e.g. `discord://`), with an optional per-site "remember" for the session
@@ -48,7 +48,7 @@ dotnet run --project Ceprkac.csproj
 build.bat
 ```
 
-Output: `releases\1.0.2\Ceprkac-1.0.2-Setup.exe`
+Output: `releases\1.0.3\Ceprkac-1.0.3-Setup.exe`
 
 ## Default browser
 

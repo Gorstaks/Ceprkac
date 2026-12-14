@@ -3,6 +3,8 @@
  * Ensures static ruleset is enabled; installs a critical dynamic safety-net
  * for hosts that popular testers always probe (from tester-inventory).
  */
+importScripts("allowlist.js");
+
 chrome.runtime.onInstalled.addListener(() => {
   ensureRules().catch(() => {});
 });
@@ -124,16 +126,51 @@ async function ensureRules() {
   });
 
   addRules.push(...guardRules());
+  addRules.push(...scriptAllowlistRules());
   try {
     const existing = await chrome.declarativeNetRequest.getDynamicRules();
     const removeRuleIds = existing
-      .filter((r) => r.id >= 100000 && r.id < 300000)
+      .filter((r) => r.id >= 100000 && r.id < 400000)
       .map((r) => r.id);
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds,
       addRules,
     });
   } catch (_) {}
+}
+
+/**
+ * Default-deny for third-party scripts. One block rule at the lowest priority
+ * that skips every host in SCRIPT_ALLOWLIST (allowlist.js). Because it is a
+ * block rule with exclusions rather than allow rules, it never overrides any
+ * other block rule. First-party scripts are untouched (domainType thirdParty).
+ * IDs 300000-300001.
+ */
+function scriptAllowlistRules() {
+  if (!SCRIPT_ALLOWLIST_ENABLED) return [];
+  return [
+    {
+      id: 300000,
+      priority: 1,
+      action: { type: "block" },
+      condition: {
+        resourceTypes: ["script"],
+        domainType: "thirdParty",
+        excludedRequestDomains: [...new Set(SCRIPT_ALLOWLIST)],
+      },
+    },
+    {
+      /* Beats the priority-1 whole-host blocks in rules.json for these hosts */
+      id: 300001,
+      priority: 2,
+      action: { type: "allow" },
+      condition: {
+        resourceTypes: ["script"],
+        domainType: "thirdParty",
+        requestDomains: SCRIPT_ALLOWLIST_OVERRIDE,
+      },
+    },
+  ];
 }
 
 /**

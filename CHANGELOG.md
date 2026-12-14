@@ -1,4 +1,11 @@
 # Changelog
+## 1.0.3 - 2026-12-13
+Installer: `Ceprkac-1.0.3-Setup.exe`
+### Ad blocking
+- **GSecurity Ad Shield 1.9.0 bundled** (was 1.8.0). Ceprkac sees the new version number and replaces its per-user copy of the extension on first start.
+  - **Third-party script allowlist**: a script loaded from a different site than the page is blocked unless its host is on the allowlist. The list covers public library CDNs (jsDelivr, cdnjs, unpkg, Google Hosted Libraries, jQuery), captcha, payment and sign-in services, video and map embeds, and the asset hosts of large sites. Scripts from the page's own site are never blocked. Ad, analytics and tag-manager hosts are not on the list.
+  - Some sites that load scripts from other hosts may lose a feature. The list lives in `Extensions\GSecurityAdShield\allowlist.js`.
+- `build.bat` now also syncs `allowlist.js` into the bundled extension.
 ## 1.0.2 - 2026-12-13
 Installer: `Ceprkac-1.0.2-Setup.exe`
 ### Fixes
