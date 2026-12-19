@@ -569,7 +569,7 @@ namespace Ceprkac
             function passwordScope(input){
                 if (input.form) return input.form;
                 var parent = input.parentElement;
-                for (var i = 0; parent && i < 4 && parent.tagName !== 'BODY'; i++, parent = parent.parentElement){
+                for (var i = 0; parent && i < 10 && parent.tagName !== 'BODY'; i++, parent = parent.parentElement || (parent.getRootNode && parent.getRootNode().host)){
                     if (parent.querySelector('input[type=""password""]')) return parent;
                 }
                 return null;
@@ -600,7 +600,7 @@ namespace Ceprkac
             string kind = JsonSerializer.Serialize(field);
             string expected = JsonSerializer.Serialize(new Uri(origin).GetLeftPart(UriPartial.Authority).TrimEnd('/'));
             string password = JsonSerializer.Serialize(credential.Password);
-            string js = FillFocusedCredentialJs + "(document.activeElement," + kind + "," + value + "," + password + "," + expected + ")";
+            string js = FillFocusedCredentialJs + "(window.__ceprkacFocusedCredential || document.activeElement," + kind + "," + value + "," + password + "," + expected + ")";
             await core.ExecuteScriptAsync(js);
         }
 
@@ -1070,13 +1070,27 @@ namespace Ceprkac
     var hints = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')];
     if (el.labels) for (var i=0;i<el.labels.length;i++) hints.push(el.labels[i].textContent);
     var text = hints.join(' ').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-    return /(^|[^\p{L}\p{N}])(username|user|login|identifier|korisnicko[ _-]*ime|korisnik|benutzername|utilisateur|usuario|usuari|nome[ _-]*utente|gebruikersnaam|bruger|anvandarnamn|brukernavn|имя[ _-]*пользователя|логин|用户名|使用者名稱|ユーザー名|아이디)(?=$|[^\p{L}\p{N}])/u.test(text);
+    return /(^|[^\p{L}\p{N}])(username|user|email|e-mail|login|identifier|korisnicko[ _-]*ime|korisnik|benutzername|utilisateur|usuario|usuari|nome[ _-]*utente|gebruikersnaam|bruger|anvandarnamn|brukernavn|имя[ _-]*пользователя|логин|用户名|使用者名稱|ユーザー名|아이디)(?=$|[^\p{L}\p{N}])/u.test(text);
+  }
+  function hasCombinedLoginHint(el){
+    var hints = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')];
+    if (el.labels) for (var i=0;i<el.labels.length;i++) hints.push(el.labels[i].textContent);
+    var labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/);
+    var root = el.getRootNode ? el.getRootNode() : document;
+    for (var j=0;j<labelledBy.length;j++){
+      var label = labelledBy[j] && root.getElementById && root.getElementById(labelledBy[j]);
+      if (label) hints.push(label.textContent);
+    }
+    var text = hints.join(' ').toLowerCase();
+    return /email|e-mail|e mail|mail address/.test(text) &&
+      /user[ _-]*name|user name|username/.test(text);
   }
   function scopeFor(el){
     if (el.form) return el.form;
     var parent = el.parentElement;
-    for (var i=0;parent && i<4 && parent.tagName !== 'BODY';i++,parent=parent.parentElement){
-      if (parent.querySelector('input[type=""password""]')) return parent;
+    for (var i=0;parent && i<10 && parent.tagName !== 'BODY';i++,parent=parent.parentElement || (parent.getRootNode && parent.getRootNode().host)){
+      if (parent.querySelector('input[type=""password""]') &&
+          inputsIn(parent).some(isTextCandidate)) return parent;
     }
     return null;
   }
@@ -1106,6 +1120,10 @@ namespace Ceprkac
     if (!isTextCandidate(el)) return '';
     if (autocompleteTokens(el).indexOf('username') >= 0) return 'username';
     var scope = scopeFor(el), inputs = inputsIn(scope), pws = inputs.filter(isCurrentPassword);
+    // Login dialogs can live on an unrelated page and have no form action.
+    // Do not suggest saved credentials in a new-password form.
+    if (!pws.length && inputs.some(function(x){ return (x.type || '').toLowerCase() === 'password'; })) return '';
+    if (hasCombinedLoginHint(el)) return 'username';
     if (pws.length === 1 && userForPassword(pws[0]) === el) return 'username';
     // On username-first forms, accept a single candidate when the form itself
     // identifies a login. Otherwise require a field hint and a login page.
@@ -1118,15 +1136,20 @@ namespace Ceprkac
   var tabGesture = 0;
   document.addEventListener('keydown', function(e){
     if (e.isTrusted && e.key === 'Tab') tabGesture = Date.now();
-    if (e.isTrusted && e.altKey && e.key === 'ArrowDown') offer(e.target);
+    if (e.isTrusted && e.altKey && e.key === 'ArrowDown') offer(eventElement(e));
   }, true);
+  function eventElement(e){
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    return path[0] || e.target;
+  }
   function offer(el){
     var field = credentialField(el);
+    window.__ceprkacFocusedCredential = field ? el : null;
     if (field) post({type:'credential-focus', field:field});
   }
-  document.addEventListener('click', function(e){ if (e.isTrusted) offer(e.target); }, true);
+  document.addEventListener('click', function(e){ if (e.isTrusted) offer(eventElement(e)); }, true);
   document.addEventListener('focusin', function(e){
-    if (e.isTrusted && Date.now() - tabGesture < 300) offer(e.target);
+    if (e.isTrusted && Date.now() - tabGesture < 300) offer(eventElement(e));
     tabGesture = 0;
   }, true);
   document.addEventListener('submit', function(e){

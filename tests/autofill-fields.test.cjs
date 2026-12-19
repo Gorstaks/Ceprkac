@@ -39,6 +39,7 @@ function harness(pathname = '/') {
   return {
     messages,
     click(el) { handlers.click({ isTrusted: true, target: el }); },
+    shadowClick(el) { handlers.click({ isTrusted: true, target: {}, composedPath: () => [el, {}] }); },
     submit(f) { handlers.submit({ target: f }); },
   };
 }
@@ -80,6 +81,27 @@ test('a lone text field outside a login form does not trigger suggestions', () =
   const f = form(field);
   f.id = 'newsletter';
   f.getAttribute = () => '/subscribe';
+  const h = harness('/news');
+  h.click(field);
+  assert.equal(h.messages.length, 0);
+});
+
+test('email or username in a login dialog on an unrelated page offers accounts', () => {
+  const field = input({ attributes: { 'aria-label': 'Email or username' } });
+  const h = harness('/r/croatia/comments/example');
+  h.click(field);
+  assert.equal(h.messages[0].field, 'username');
+});
+
+test('retargeted clicks use the input inside an open shadow root', () => {
+  const field = input({ placeholder: 'Email or username' });
+  const h = harness('/r/croatia/comments/example');
+  h.shadowClick(field);
+  assert.equal(h.messages[0].field, 'username');
+});
+
+test('email alone on an unrelated page does not offer passwords', () => {
+  const field = input({ type: 'email', placeholder: 'Email' });
   const h = harness('/news');
   h.click(field);
   assert.equal(h.messages.length, 0);

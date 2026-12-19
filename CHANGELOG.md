@@ -1,4 +1,10 @@
 # Changelog
+## 1.0.7 - 2026-12-19
+Installer: `Ceprkac-1.0.7-Setup.exe`
+### Credentials
+- Offer accounts in email-or-username login dialogs, including fields inside open shadow roots.
+- Preserve the selected field while the account picker is open.
+
 ## 1.0.6 - 2026-12-19
 Installer: `Ceprkac-1.0.6-Setup.exe`
 ### Credentials
