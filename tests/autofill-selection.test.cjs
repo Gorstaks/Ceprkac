@@ -70,3 +70,12 @@ test('password-only selection and origin checks still work', () => {
   assert.equal(run(password, 'password'), true);
   assert.equal(password.value, 'secret');
 });
+
+test('switching accounts replaces the paired password', () => {
+  const user = new Input('email'), password = new Input('password');
+  password.value = 'old';
+  form(user, password);
+  assert.equal(run(user), true);
+  assert.equal(user.value, 'alice');
+  assert.equal(password.value, 'secret');
+});

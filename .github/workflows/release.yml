@@ -7,7 +7,12 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      replace_existing:
+        description: Replace the installer and tag for the current version
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -44,7 +49,11 @@ jobs:
           if ('${{ github.event_name }}' -ne 'pull_request' -and '${{ github.ref_name }}' -in 'main','master') {
             $tag = "v${{ steps.ver.outputs.version }}"
             $out = & gh release view $tag --json tagName 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0) { Write-Host "Release $tag already exists." }
+            if ($LASTEXITCODE -eq 0) {
+              if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.replace_existing }}' -eq 'true') {
+                $publish = 'replace'
+              } else { Write-Host "Release $tag already exists." }
+            }
             elseif ($out -match 'release not found|HTTP 404|Not Found') { $publish = 'true'; Write-Host "Release $tag will be published." }
             else { throw "Release lookup failed: $out" }
             $global:LASTEXITCODE = 0
@@ -61,15 +70,20 @@ jobs:
         shell: cmd
         run: build.bat
       - name: Publish release
-        if: steps.exists.outputs.publish == 'true'
+        if: steps.exists.outputs.publish == 'true' || steps.exists.outputs.publish == 'replace'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = @(Get-ChildItem "releases\${{ steps.ver.outputs.version }}\*.exe" -File | ForEach-Object FullName)
           if ($files.Count -eq 0) { throw 'No release files produced' }
-          gh release create "v${{ steps.ver.outputs.version }}" @files `
-            --title "Ceprkac ${{ steps.ver.outputs.version }}" `
-            --target ${{ github.sha }} `
-            --generate-notes
-          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          $tag = "v${{ steps.ver.outputs.version }}"
+          if ('${{ steps.exists.outputs.publish }}' -eq 'replace') {
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Installer replacement failed' }
+            gh api "repos/${{ github.repository }}/git/refs/tags/$tag" -X PATCH -f "sha=${{ github.sha }}" -F force=true
+            if ($LASTEXITCODE -ne 0) { throw 'Tag update failed' }
+          } else {
+            gh release create $tag @files --title "Ceprkac ${{ steps.ver.outputs.version }}" --target ${{ github.sha }} --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          }

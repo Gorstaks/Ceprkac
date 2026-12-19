@@ -566,11 +566,30 @@ namespace Ceprkac
                 input.dispatchEvent(new Event('input', {bubbles:true}));
                 input.dispatchEvent(new Event('change', {bubbles:true}));
             }
-            function passwordScope(input){
-                if (input.form) return input.form;
-                var parent = input.parentElement;
-                for (var i = 0; parent && i < 10 && parent.tagName !== 'BODY'; i++, parent = parent.parentElement || (parent.getRootNode && parent.getRootNode().host)){
-                    if (parent.querySelector('input[type=""password""]')) return parent;
+            function parentOf(node){
+                return node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+            }
+            function currentPasswords(root){
+                if (!root || !root.querySelectorAll) return [];
+                return Array.prototype.slice.call(root.querySelectorAll('input[type=""password""]')).filter(function(input){
+                    return visible(input) &&
+                        (input.autocomplete || '').toLowerCase().split(/\s+/).indexOf('new-password') < 0;
+                });
+            }
+            function passwordFor(input){
+                if (input.form){
+                    var inForm = Array.prototype.slice.call(input.form.elements || []).filter(function(p){
+                        return visible(p) && (p.type || '').toLowerCase() === 'password' &&
+                            (p.autocomplete || '').toLowerCase().split(/\s+/).indexOf('new-password') < 0;
+                    });
+                    if (inForm.length === 1) return inForm[0];
+                    if (inForm.length > 1) return null;
+                }
+                for (var parent = parentOf(input), i = 0; parent && i < 10; i++, parent = parentOf(parent)){
+                    var passwords = currentPasswords(parent);
+                    if (passwords.length > 1) return null;
+                    if (passwords.length === 1) return passwords[0];
+                    if (parent.tagName === 'BODY') break;
                 }
                 return null;
             }
@@ -578,15 +597,28 @@ namespace Ceprkac
             var type = (el.type || '').toLowerCase();
             if (kind === 'password' ? type !== 'password' :
                 (kind !== 'username' || (type !== 'text' && type !== 'email' && type !== 'tel'))) return false;
-            var scope = kind === 'username' ? passwordScope(el) : null;
+            var paired = kind === 'username' ? passwordFor(el) : null;
             setValue(el, value);
-            if (scope && el.isConnected && location.origin.toLowerCase() === origin.toLowerCase()){
-                var inputs = Array.prototype.slice.call(scope.elements || scope.querySelectorAll('input'));
-                var passwords = inputs.filter(function(input){
-                    return visible(input) && (input.type || '').toLowerCase() === 'password' &&
-                        (input.autocomplete || '').toLowerCase().split(/\s+/).indexOf('new-password') < 0;
-                });
-                if (passwords.length === 1) setValue(passwords[0], password);
+            function fillPair(initial){
+                if (location.origin.toLowerCase() !== origin.toLowerCase()) return;
+                var user = el;
+                if (!user.isConnected && typeof document !== 'undefined'){
+                    var replacements = Array.prototype.slice.call(document.querySelectorAll('input')).filter(function(x){
+                        return visible(x) && /^(text|email|tel)$/.test((x.type || '').toLowerCase()) && x.value === value;
+                    });
+                    if (replacements.length !== 1) return;
+                    user = replacements[0];
+                }
+                var target = initial && paired && visible(paired) ? paired : (user.isConnected ? passwordFor(user) : null);
+                if (target && visible(target) && (initial || !target.value)) setValue(target, password);
+            }
+            if (kind === 'username'){
+                fillPair(true);
+                // Some login dialogs replace their inputs after handling the username event.
+                if (typeof setTimeout === 'function'){
+                    setTimeout(function(){ fillPair(false); }, 50);
+                    setTimeout(function(){ fillPair(false); }, 200);
+                }
             }
             return true;
         })";

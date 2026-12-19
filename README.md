@@ -2,11 +2,11 @@
 
 A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/Gorstaks/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
 
-[![version](https://img.shields.io/badge/version-1.0.7-blue?style=flat-square)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-1.0.4-blue?style=flat-square)](CHANGELOG.md)
 [![.NET](https://img.shields.io/badge/.NET-Framework%204.8-512BD4?style=flat-square)](#requirements)
 [![engine](https://img.shields.io/badge/engine-WebView2%20(Chromium)-orange?style=flat-square)](#requirements)
 
-**Download:** [Ceprkac 1.0.7 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
+**Download:** [Ceprkac 1.0.4 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -48,7 +48,7 @@ dotnet run --project Ceprkac.csproj
 build.bat
 ```
 
-Output: `releases\1.0.7\Ceprkac-1.0.7-Setup.exe`
+Output: `releases\1.0.4\Ceprkac-1.0.4-Setup.exe`
 
 ## Default browser
 

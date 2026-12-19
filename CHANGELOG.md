@@ -1,24 +1,10 @@
 # Changelog
-## 1.0.7 - 2026-12-19
-Installer: `Ceprkac-1.0.7-Setup.exe`
-### Credentials
-- Offer accounts in email-or-username login dialogs, including fields inside open shadow roots.
-- Preserve the selected field while the account picker is open.
-
-## 1.0.6 - 2026-12-19
-Installer: `Ceprkac-1.0.6-Setup.exe`
-### Credentials
-- Fill the paired password when selecting a username in the login picker, including on localized forms such as forum.hr.
-- Skip ambiguous, hidden and new-password fields. Add regression tests for account selection.
-
-## 1.0.5 - 2026-12-19
-Installer: `Ceprkac-1.0.5-Setup.exe`
-### Credentials
-- Detect localized login fields using autocomplete and form structure, including Croatian labels and vBulletin field names.
-- Limit suggestions on ambiguous or unrelated fields and add regression tests.
-
 ## 1.0.4 - 2026-12-19
 Installer: `Ceprkac-1.0.4-Setup.exe`
+### Login fixes
+- Detect localized login fields and offer accounts in email-or-username dialogs.
+- Fill the paired password after choosing an account, including when a login dialog rerenders.
+
 ### Extensions and credentials
 - Removed built-in ad filtering and the HTTPS proxy. GSecurity Ad Shield remains bundled as an extension.
 - Load unpacked extensions from `%LOCALAPPDATA%\Ceprkac\Extensions` on startup.
