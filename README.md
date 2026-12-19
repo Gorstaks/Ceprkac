@@ -79,8 +79,9 @@ installed. Verify its thumbprint and provenance before removing it from Windows.
 Credential suggestions appear after clicking or tabbing into a visible
 login field on a matching site. Use Alt+Down to request suggestions for a
 focused field. Password-only steps fill the selected password field.
-Choosing a username also fills the single visible current-password field
-in the same form, when present.
+Choosing an account fills the paired visible current-password field when
+present. Login dialogs that rerender after username entry are checked again
+briefly for the paired field.
 Detection uses HTML autocomplete attributes and login form structure across
 languages, including forms labelled “Korisničko ime” and “Lozinka”. On
 username-only pages without autocomplete, a recognizable login context or
@@ -97,5 +98,6 @@ Built by **Gorstak**
 ## Release and build dependencies
 
 - **Dependencies:** Windows, .NET Framework 4.8 targeting tools, WebView2 SDK packages restored by MSBuild, and Inno Setup 6 (`ISCC.exe`). The WebView2 Evergreen Runtime is installed on users' machines when needed.
-- **Build:** update the version in `Ceprkac.csproj`, then run `build.bat` from the repository root. It creates the installer under `releases\<version>`.
-- **Publish manually:** install and authenticate GitHub CLI (`gh auth login`), then run `gh release create v<VERSION> <path-to-installer.exe> --title "Ceprkac <VERSION>" --generate-notes`. You can instead create the tag and release in GitHub's Releases page and upload the installer. No workflow runs on push.
+- **Build:** run `build.bat` from the repository root. It creates the installer under `releases\<version>`.
+- **GitHub Actions:** pushes to main build and test the installer. The workflow publishes a release when the version does not already exist. Existing releases are preserved by default.
+- **Replace an existing release:** manually run the Build & Release workflow with `replace_existing` enabled. This replaces the installer and moves the version tag to the built commit.
