@@ -552,6 +552,45 @@ namespace Ceprkac
                 expectedOrigin: current.GetLeftPart(UriPartial.Authority), popupCore: popupCore);
         }
 
+        // Fill only the selected field and, when choosing a username, its unambiguous
+        // current-password partner in the same login form.
+        private const string FillFocusedCredentialJs = @"(function(el, kind, value, password, origin){
+            function visible(input){
+                if (!input || input.tagName !== 'INPUT' || input.disabled || input.readOnly ||
+                    !input.isConnected || !input.getClientRects().length) return false;
+                var style = getComputedStyle(input);
+                return style.visibility !== 'hidden' && style.display !== 'none';
+            }
+            function setValue(input, text){
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+                input.dispatchEvent(new Event('input', {bubbles:true}));
+                input.dispatchEvent(new Event('change', {bubbles:true}));
+            }
+            function passwordScope(input){
+                if (input.form) return input.form;
+                var parent = input.parentElement;
+                for (var i = 0; parent && i < 4 && parent.tagName !== 'BODY'; i++, parent = parent.parentElement){
+                    if (parent.querySelector('input[type=""password""]')) return parent;
+                }
+                return null;
+            }
+            if (location.origin.toLowerCase() !== origin.toLowerCase() || !visible(el)) return false;
+            var type = (el.type || '').toLowerCase();
+            if (kind === 'password' ? type !== 'password' :
+                (kind !== 'username' || (type !== 'text' && type !== 'email' && type !== 'tel'))) return false;
+            var scope = kind === 'username' ? passwordScope(el) : null;
+            setValue(el, value);
+            if (scope && el.isConnected && location.origin.toLowerCase() === origin.toLowerCase()){
+                var inputs = Array.prototype.slice.call(scope.elements || scope.querySelectorAll('input'));
+                var passwords = inputs.filter(function(input){
+                    return visible(input) && (input.type || '').toLowerCase() === 'password' &&
+                        (input.autocomplete || '').toLowerCase().split(/\s+/).indexOf('new-password') < 0;
+                });
+                if (passwords.length === 1) setValue(passwords[0], password);
+            }
+            return true;
+        })";
+
         private async Task FillFocusedCredentialAsync(CoreWebView2 core, SavedCredential credential, string field, string origin)
         {
             if (!Uri.TryCreate(core.Source, UriKind.Absolute, out var current) ||
@@ -560,17 +599,8 @@ namespace Ceprkac
             string value = JsonSerializer.Serialize(field == "password" ? credential.Password : credential.Username);
             string kind = JsonSerializer.Serialize(field);
             string expected = JsonSerializer.Serialize(new Uri(origin).GetLeftPart(UriPartial.Authority).TrimEnd('/'));
-            string js = @"(function(){
-                if (location.origin.toLowerCase() !== " + expected + @".toLowerCase()) return false;
-                var el = document.activeElement, kind = " + kind + @";
-                if (!el || el.tagName !== 'INPUT' || !el.getClientRects().length || el.disabled || el.readOnly) return false;
-                var type = (el.type || '').toLowerCase();
-                if (kind === 'password' ? type !== 'password' : (type !== 'text' && type !== 'email' && type !== 'tel')) return false;
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, " + value + @");
-                el.dispatchEvent(new Event('input', {bubbles:true}));
-                el.dispatchEvent(new Event('change', {bubbles:true}));
-                return true;
-            })()";
+            string password = JsonSerializer.Serialize(credential.Password);
+            string js = FillFocusedCredentialJs + "(document.activeElement," + kind + "," + value + "," + password + "," + expected + ")";
             await core.ExecuteScriptAsync(js);
         }
 

@@ -1,4 +1,10 @@
 # Changelog
+## 1.0.6 - 2026-12-19
+Installer: `Ceprkac-1.0.6-Setup.exe`
+### Credentials
+- Fill the paired password when selecting a username in the login picker, including on localized forms such as forum.hr.
+- Skip ambiguous, hidden and new-password fields. Add regression tests for account selection.
+
 ## 1.0.5 - 2026-12-19
 Installer: `Ceprkac-1.0.5-Setup.exe`
 ### Credentials

@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '24'
       - name: Test credential field detection
-        run: node --test tests/autofill-fields.test.cjs
+        run: node --test tests/autofill-fields.test.cjs tests/autofill-selection.test.cjs
       - name: Read version
         id: ver
         shell: pwsh
