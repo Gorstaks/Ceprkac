@@ -524,227 +524,54 @@ namespace Ceprkac
             picker.Show(pt);
         }
 
-        private async void TryAutoFillCredentials(BrowserTab tab)
+        private static bool SameCredentialOrigin(string savedUrl, Uri page)
         {
-            if (savedPasswords.Count == 0) return;
-            var core = tab.WebView.CoreWebView2;
-            if (core == null) return;
+            if (!Uri.TryCreate(savedUrl, UriKind.Absolute, out var saved)) return false;
+            if (page.Scheme != Uri.UriSchemeHttps && page.Scheme != Uri.UriSchemeHttp) return false;
+            if (string.Equals(saved.GetLeftPart(UriPartial.Authority), page.GetLeftPart(UriPartial.Authority),
+                StringComparison.OrdinalIgnoreCase)) return true;
+            // Google exports sometimes store the primary site instead of the account endpoint.
+            return saved.Scheme == Uri.UriSchemeHttps && page.Scheme == Uri.UriSchemeHttps &&
+                saved.IsDefaultPort && page.IsDefaultPort && page.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase) &&
+                (saved.Host.Equals("google.com", StringComparison.OrdinalIgnoreCase) ||
+                 saved.Host.Equals("www.google.com", StringComparison.OrdinalIgnoreCase));
+        }
 
-            string pageUrl = core.Source ?? "";
-            if (string.IsNullOrEmpty(pageUrl)) return;
-
-            // Per-URL de-dupe: if a loop is already running for THIS exact URL, skip.
-            // But a genuinely different URL (identifier -> password step) always proceeds
-            // even while an older loop is still retrying - the older loop self-cancels when
-            // it notices core.Source moved on. This is what removes both the "need to
-            // refresh" symptom and the stuck-on-email-page symptom.
-            if (tab.AutoFillInProgress
-                && string.Equals(tab.LastAutoFillUrl, pageUrl, StringComparison.OrdinalIgnoreCase))
-                return;
-            if (!tab.AutoFillInProgress
-                && string.Equals(tab.LastAutoFillUrl, pageUrl, StringComparison.OrdinalIgnoreCase)
-                && (DateTime.Now - tab.LastAutoFillAttempt).TotalSeconds < 3)
-                return;
-
-            string? pageDomain = null;
-            try { pageDomain = new Uri(pageUrl).Host.ToLower(); } catch { return; }
-
-            var domainMatches = savedPasswords.Where(p =>
-            {
-                try
-                {
-                    var savedHost = new Uri(p.Url).Host.ToLower();
-                    // Match exact host or registrable-domain suffix so accounts.google.com
-                    // credentials fill on the google.com password step and vice versa.
-                    return savedHost == pageDomain
-                        || pageDomain!.EndsWith("." + savedHost, StringComparison.Ordinal)
-                        || savedHost.EndsWith("." + pageDomain, StringComparison.Ordinal);
-                }
-                catch { return false; }
-            }).ToList();
-
-            // When the page domain matches saved logins we can auto-fill silently. When it does
-            // NOT (a Google/OAuth login popup on a site never visited, or a domain that simply
-            // isn't saved yet), we still want to OFFER every saved login through the picker so
-            // the user can pick one - never silently. This is what makes cross-domain login
-            // popups (e.g. a Google sign-in on fmbase.co.uk) fillable.
-            bool hasDomainMatch = domainMatches.Count > 0;
-            var matches = hasDomainMatch ? domainMatches : savedPasswords.ToList();
-
-            Logger.Log("AUTOFILL", $"Credential check for {pageDomain} ({pageUrl}): "
-                + $"domainMatches={domainMatches.Count}, offering={matches.Count}, hasDomainMatch={hasDomainMatch}");
-
+        private void OfferFocusedCredential(BrowserTab tab, string source, string field, CoreWebView2? popupCore = null)
+        {
+            if (field != "username" && field != "password") return;
+            var core = popupCore ?? tab.WebView.CoreWebView2;
+            if (core == null || (popupCore == null && ActiveTab != tab) ||
+                !Uri.TryCreate(source, UriKind.Absolute, out var origin) ||
+                !Uri.TryCreate(core.Source, UriKind.Absolute, out var current) ||
+                !string.Equals(origin.GetLeftPart(UriPartial.Authority), current.GetLeftPart(UriPartial.Authority),
+                    StringComparison.OrdinalIgnoreCase)) return;
+            var matches = savedPasswords.Where(c => SameCredentialOrigin(c.Url, current)).ToList();
             if (matches.Count == 0) return;
-            // User already chose "type manually" (or closed the menu) for this host - leave them alone.
-            if (IsCredentialOfferDismissed(pageUrl)) { Logger.Log("AUTOFILL", $"Offer dismissed/suppressed for {pageDomain}."); return; }
+            ShowCredentialPicker(tab, matches, passwordOnly: field == "password", focusedField: field,
+                expectedOrigin: current.GetLeftPart(UriPartial.Authority), popupCore: popupCore);
+        }
 
-            // Login-like page heuristic (path keywords). Password fields always count as login
-            // regardless of path. Username-only uses explicit email/username selectors - not a
-            // generic text-box fallback - so we can offer on any site size/layout consistently.
-            string pathLower = "";
-            try { pathLower = new Uri(pageUrl).PathAndQuery.ToLower(); } catch { }
-            bool isLoginPage = pathLower.Contains("login") || pathLower.Contains("signin") || pathLower.Contains("sign-in")
-                || pathLower.Contains("auth") || pathLower.Contains("account") || pathLower.Contains("sso")
-                || pathLower.Contains("challenge") || pathLower.Contains("pwd") || pathLower.Contains("identifier")
-                || pathLower.Contains("register") || pathLower.Contains("signup") || pathLower.Contains("sign-up")
-                || pathLower.Contains("session") || pathLower.Contains("oauth") || pathLower.Contains("passwd");
-
-            // Mark this URL as claimed up front so a concurrent NavigationCompleted /
-            // SourceChanged pair does not run two loops against the same page.
-            tab.LastAutoFillAttempt = DateTime.Now;
-            tab.LastAutoFillUrl = pageUrl;
-            tab.AutoFillInProgress = true;
-            long myToken = ++tab.AutoFillToken;
-            try
-            {
-            // Retry up to 8 times with increasing delays for SPA pages / slow forms
-            for (int attempt = 0; attempt < 8; attempt++)
-            {
-                await Task.Delay(attempt == 0 ? 400 : (600 + (attempt * 450)));
-
-                if (tab.WebView.IsDisposed || tab.WebView.CoreWebView2 == null) return;
-                core = tab.WebView.CoreWebView2;
-
-                // Self-cancel if a newer autofill invocation superseded this one, or the
-                // page navigated away from the URL this loop started for (email -> password
-                // step). Either way the newer invocation owns the current page.
-                if (tab.AutoFillToken != myToken) return;
-                if (!string.Equals(core.Source ?? "", pageUrl, StringComparison.OrdinalIgnoreCase))
-                    return;
-
-                // Strong username selectors only - never treat a random search box as login.
-                // Scans the top document AND every reachable same-origin iframe, so a Google
-                // sign-in / OAuth password box rendered inside an iframe is still detected
-                // (that iframe path is why cross-domain popups previously offered nothing).
-                string checkJs = @"(function() {
-                    function visible(el){ return el && el.offsetParent !== null && el.offsetWidth > 0 && el.offsetHeight > 0; }
-                    function scan(doc){
-                        var pws = doc.querySelectorAll('input[type=""password""]');
-                        var pw = null;
-                        for (var i = 0; i < pws.length; i++) { if (visible(pws[i])) { pw = pws[i]; break; } }
-                        if (!pw && pws.length) pw = pws[0];
-                        var emailOrUser = doc.querySelector(
-                            'input[type=""email""], input[type=""tel""], input[name=""email""], input[name=""username""], ' +
-                            'input[name=""login""], input[name=""user""], input[name=""identifier""], input[id*=""email"" i], ' +
-                            'input[id*=""user"" i], input[id*=""login"" i], input[autocomplete=""username""], ' +
-                            'input[autocomplete=""email""], input[aria-label*=""mail"" i], input[aria-label*=""user"" i], ' +
-                            'input[aria-label*=""phone"" i], input[aria-label*=""login"" i], input[aria-label*=""Email""], ' +
-                            'input[aria-label*=""Phone""], input[placeholder*=""email"" i], input[placeholder*=""user"" i]'
-                        );
-                        if (emailOrUser && !visible(emailOrUser)) {
-                            var cands = doc.querySelectorAll(
-                                'input[type=""email""], input[type=""tel""], input[name=""email""], input[name=""username""], ' +
-                                'input[autocomplete=""username""], input[autocomplete=""email""]');
-                            emailOrUser = null;
-                            for (var j = 0; j < cands.length; j++) { if (visible(cands[j])) { emailOrUser = cands[j]; break; } }
-                        }
-                        if (pw && emailOrUser) return 'both';
-                        if (pw) return 'pwonly';
-                        if (emailOrUser) return 'useronly';
-                        return 'none';
-                    }
-                    var r = scan(document);
-                    if (r === 'both') return r;
-                    // Look into same-origin iframes; keep the strongest signal found.
-                    var frames = document.querySelectorAll('iframe');
-                    for (var f = 0; f < frames.length; f++) {
-                        try {
-                            var idoc = frames[f].contentDocument;
-                            if (!idoc) continue;
-                            var fr = scan(idoc);
-                            if (fr === 'both') return 'both';
-                            if (fr === 'pwonly' && r !== 'pwonly') r = 'pwonly';
-                            else if (fr === 'useronly' && r === 'none') r = 'useronly';
-                        } catch(e) { /* cross-origin - cannot reach */ }
-                    }
-                    return r;
-                })()";
-
-                try
-                {
-                    var result = await core.ExecuteScriptAsync(checkJs);
-                    var fieldStatus = result.Trim('"');
-
-                    if (fieldStatus == "none") continue;
-                    Logger.Log("AUTOFILL", $"Login fields detected ('{fieldStatus}') on {pageDomain}, attempt {attempt + 1}, hasDomainMatch={hasDomainMatch}.");
-
-                    // A password field present means the page is a login step regardless of the
-                    // URL path - this is what makes Google's separate password page work.
-                    if (fieldStatus == "pwonly")
-                    {
-                        // Only auto-fill silently for a single credential that actually belongs
-                        // to this domain. Otherwise show the picker so the user chooses.
-                        if (hasDomainMatch && matches.Count == 1)
-                        {
-                            await FillPasswordOnly(core, matches[0].Password);
-                            Logger.Log("AUTOFILL", $"Auto-filled password for {pageDomain}.");
-                            Invoke(() => statusLabel.Text = $"Auto-filled password for {pageDomain}");
-                        }
-                        else
-                        {
-                            Logger.Log("AUTOFILL", $"Offering password picker for {pageDomain} ({matches.Count} option(s)).");
-                            Invoke(() => ShowCredentialPicker(tab, matches, passwordOnly: true));
-                        }
-                        return;
-                    }
-
-                    if (fieldStatus == "both")
-                    {
-                        if (hasDomainMatch && matches.Count == 1)
-                        {
-                            await FillCredentials(core, matches[0].Username, matches[0].Password);
-                            Logger.Log("AUTOFILL", $"Auto-filled credentials for {pageDomain}.");
-                            Invoke(() => statusLabel.Text = $"Auto-filled credentials for {pageDomain}");
-                        }
-                        else
-                        {
-                            Logger.Log("AUTOFILL", $"Offering credential picker for {pageDomain} ({matches.Count} option(s)).");
-                            Invoke(() => ShowCredentialPicker(tab, matches));
-                        }
-                        return;
-                    }
-
-                    if (fieldStatus == "useronly")
-                    {
-                        // A page with ONLY a username/email field and NO password field is
-                        // ambiguous - a search box, newsletter signup, or contact form all
-                        // match the same selectors. Offering the password picker on those
-                        // popped the credential menu on effectively every site. So for the
-                        // username-only case we require the page to actually look like a login
-                        // step (login-like URL path) before doing anything. A real two-step
-                        // login (Google's identifier page, etc.) uses such a path; a random
-                        // marketing page does not. Pages with a visible password field
-                        // ('both'/'pwonly' above) are unambiguous and still offer regardless
-                        // of path.
-                        if (!isLoginPage)
-                        {
-                            Logger.Log("AUTOFILL", $"useronly on {pageDomain} but not a login-like page - skipping offer.");
-                            return;
-                        }
-                        if (hasDomainMatch && matches.Count == 1)
-                        {
-                            await FillUsernameOnly(core, matches[0].Username);
-                            Logger.Log("AUTOFILL", $"Filled username for {pageDomain} (continue to password step).");
-                            Invoke(() => statusLabel.Text = $"Filled username for {pageDomain} (continue to password step)");
-                        }
-                        else
-                        {
-                            Logger.Log("AUTOFILL", $"Offering username picker for {pageDomain} ({matches.Count} option(s)).");
-                            Invoke(() => ShowCredentialPicker(tab, matches));
-                        }
-                        return;
-                    }
-                }
-                catch (Exception ex) { Logger.Error("AUTOFILL", $"field check attempt {attempt + 1} on {pageDomain}", ex); }
-            }
-            }
-            finally
-            {
-                // Only clear the guard if we are still the current loop; a newer invocation
-                // may already own it.
-                if (tab.AutoFillToken == myToken)
-                    tab.AutoFillInProgress = false;
-            }
+        private async Task FillFocusedCredentialAsync(CoreWebView2 core, SavedCredential credential, string field, string origin)
+        {
+            if (!Uri.TryCreate(core.Source, UriKind.Absolute, out var current) ||
+                !string.Equals(current.GetLeftPart(UriPartial.Authority), origin, StringComparison.OrdinalIgnoreCase) ||
+                !SameCredentialOrigin(credential.Url, current)) return;
+            string value = JsonSerializer.Serialize(field == "password" ? credential.Password : credential.Username);
+            string kind = JsonSerializer.Serialize(field);
+            string expected = JsonSerializer.Serialize(new Uri(origin).GetLeftPart(UriPartial.Authority).TrimEnd('/'));
+            string js = @"(function(){
+                if (location.origin.toLowerCase() !== " + expected + @".toLowerCase()) return false;
+                var el = document.activeElement, kind = " + kind + @";
+                if (!el || el.tagName !== 'INPUT' || !el.getClientRects().length || el.disabled || el.readOnly) return false;
+                var type = (el.type || '').toLowerCase();
+                if (kind === 'password' ? type !== 'password' : (type !== 'text' && type !== 'email' && type !== 'tel')) return false;
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, " + value + @");
+                el.dispatchEvent(new Event('input', {bubbles:true}));
+                el.dispatchEvent(new Event('change', {bubbles:true}));
+                return true;
+            })()";
+            await core.ExecuteScriptAsync(js);
         }
 
         // Fill a chosen credential from the right-click "Fill password" menu. Unlike the
@@ -984,13 +811,14 @@ namespace Ceprkac
 
         // Non-modal menu - never ShowDialog. A modal dialog blocked the page so the user
         // could not type a password by hand (especially with multiple saved logins).
-        private void ShowCredentialPicker(BrowserTab tab, List<SavedCredential> matches, bool passwordOnly = false)
+        private void ShowCredentialPicker(BrowserTab tab, List<SavedCredential> matches, bool passwordOnly = false,
+            string? focusedField = null, string? expectedOrigin = null, CoreWebView2? popupCore = null)
         {
             if (matches.Count == 0) return;
             string pageUrl = "";
             try { pageUrl = tab.WebView.CoreWebView2?.Source ?? tab.Url ?? ""; } catch { pageUrl = tab.Url ?? ""; }
-            if (IsCredentialOfferDismissed(pageUrl)) return;
-            if ((DateTime.Now - lastCredentialOfferUi).TotalMilliseconds < 1500) return;
+            if (focusedField == null && IsCredentialOfferDismissed(pageUrl)) return;
+            if ((DateTime.Now - lastCredentialOfferUi).TotalMilliseconds < 700) return;
             lastCredentialOfferUi = DateTime.Now;
 
             void ShowUi()
@@ -1012,6 +840,7 @@ namespace Ceprkac
                     ForeColor = Color.White,
                     ShowImageMargin = false,
                     AutoClose = true,
+                    MaximumSize = new Size(420, 320),
                 };
                 credentialPickerMenu = picker;
                 picker.Items.Add(new ToolStripMenuItem(
@@ -1035,8 +864,8 @@ namespace Ceprkac
                         // Capture CoreWebView2 BEFORE closing - picker.Close() fires the
                         // Closed event synchronously which can trigger focus/navigation
                         // events that dispose the CoreWebView2 before we get to use it.
-                        var core = tab.WebView?.IsDisposed == false
-                            ? tab.WebView.CoreWebView2 : null;
+                        var core = popupCore ?? (tab.WebView?.IsDisposed == false
+                            ? tab.WebView.CoreWebView2 : null);
                         picker.Close();
                         if (core == null)
                         {
@@ -1045,7 +874,11 @@ namespace Ceprkac
                         }
                         try
                         {
-                            if (passwordOnly)
+                            if (focusedField != null && expectedOrigin != null)
+                            {
+                                await FillFocusedCredentialAsync(core, c, focusedField, expectedOrigin);
+                            }
+                            else if (passwordOnly)
                             {
                                 await FillPasswordOnly(core, c.Password);
                                 try { Invoke(() => statusLabel.Text = $"Filled password for {c.Username}"); } catch { }
@@ -1127,7 +960,7 @@ namespace Ceprkac
                 {
                     pt = webViewPanel.PointToScreen(new Point(20, 10));
                 }
-                picker.Show(pt);
+                picker.Show(focusedField != null ? Control.MousePosition : pt);
             }
 
             if (InvokeRequired) BeginInvoke(new Action(ShowUi));
@@ -1201,6 +1034,32 @@ namespace Ceprkac
     }
     return { url: location.href, username: user ? user.value : '', password: pw.value };
   }
+  function credentialField(el){
+    if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly || !el.getClientRects().length) return '';
+    var style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') return '';
+    var type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
+    if (type === 'password') return ac === 'new-password' ? '' : 'password';
+    if (type !== 'text' && type !== 'email' && type !== 'tel') return '';
+    var hints = [el.name, el.id, ac].join(' ').toLowerCase();
+    if (ac === 'username' || /(^|\s)(username|identifierid|identifier|login)(\s|$)/.test(hints)) return 'username';
+    if (type === 'email' && /signin|login|account|auth/i.test(location.pathname)) return 'username';
+    return '';
+  }
+  var tabGesture = 0;
+  document.addEventListener('keydown', function(e){
+    if (e.isTrusted && e.key === 'Tab') tabGesture = Date.now();
+    if (e.isTrusted && e.altKey && e.key === 'ArrowDown') offer(e.target);
+  }, true);
+  function offer(el){
+    var field = credentialField(el);
+    if (field) post({type:'credential-focus', field:field});
+  }
+  document.addEventListener('click', function(e){ if (e.isTrusted) offer(e.target); }, true);
+  document.addEventListener('focusin', function(e){
+    if (e.isTrusted && Date.now() - tabGesture < 300) offer(e.target);
+    tabGesture = 0;
+  }, true);
   document.addEventListener('submit', function(e){
     try {
       var data = collect(e.target);
@@ -1364,7 +1223,7 @@ namespace Ceprkac
   }, true);
 })();";
 
-        private void OnWebMessage(BrowserTab tab, CoreWebView2WebMessageReceivedEventArgs args)
+        private void OnWebMessage(BrowserTab tab, CoreWebView2WebMessageReceivedEventArgs args, CoreWebView2? popupCore = null)
         {
             string raw;
             try { raw = args.TryGetWebMessageAsString(); }
@@ -1385,8 +1244,12 @@ namespace Ceprkac
                 var root = doc.RootElement;
                 if (!root.TryGetProperty("type", out var typeEl)) return;
                 var type = typeEl.GetString() ?? "";
-                // Ignore legacy autofill-focus messages if an older document script is still around.
-                if (type == "password-submit")
+                if (type == "credential-focus")
+                {
+                    string field = root.TryGetProperty("field", out var f) ? f.GetString() ?? "" : "";
+                    OfferFocusedCredential(tab, args.Source, field, popupCore);
+                }
+                else if (type == "password-submit")
                 {
                     string url = root.TryGetProperty("url", out var u) ? (u.GetString() ?? "") : "";
                     string username = root.TryGetProperty("username", out var n) ? (n.GetString() ?? "") : "";

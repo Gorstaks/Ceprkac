@@ -2,11 +2,11 @@
 
 A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/Gorstaks/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
 
-[![version](https://img.shields.io/badge/version-1.0.3-blue?style=flat-square)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-1.0.4-blue?style=flat-square)](CHANGELOG.md)
 [![.NET](https://img.shields.io/badge/.NET-Framework%204.8-512BD4?style=flat-square)](#requirements)
 [![engine](https://img.shields.io/badge/engine-WebView2%20(Chromium)-orange?style=flat-square)](#requirements)
 
-**Download:** [Ceprkac 1.0.3 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
+**Download:** [Ceprkac 1.0.4 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -20,7 +20,7 @@ A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and
 - Combined **Wallet** (address + payment in one profile) with checkout auto-fill; encrypted, portable **Export/Import Passwords & Wallet** (passphrase, PBKDF2 + AES-256) for moving data between machines
 - Full activity/diagnostic log at `%AppData%\Ceprkac\ceprkac.log`
 - Bundled **GSecurity Ad Shield 1.9.0** extension: ad/tracker, malware and phishing blocking, third-party script allowlist (other sites' scripts are blocked unless they come from a known library CDN, captcha, payment, sign-in, video or map host), crypto-miner and ClickFix (malicious clipboard command) protection, tracking-parameter stripping
-- Network + DOM ad blocking (`blocklist.txt`); **YouTube ads removed** via a local filtering proxy that strips ad payloads from the watch page and player response before they reach the page (decrypts only `youtube.com`; all other sites are tunneled untouched)
+- Ad blocking and other content filtering are provided by browser extensions. The bundled GSecurity Ad Shield supplies the default filters.
 - Native WebView2 Ctrl+F find bar, permission dialogs, passkeys, and accelerator keys
 - **Open external app?** confirmation before a site launches a desktop app via a custom URI scheme (e.g. `discord://`), with an optional per-site "remember" for the session
 - Hover link URL in the status bar; duplicate tab (`Ctrl+Shift+K`)
@@ -48,7 +48,7 @@ dotnet run --project Ceprkac.csproj
 build.bat
 ```
 
-Output: `releases\1.0.3\Ceprkac-1.0.3-Setup.exe`
+Output: `releases\1.0.4\Ceprkac-1.0.4-Setup.exe`
 
 ## Default browser
 
@@ -62,7 +62,23 @@ Ceprkac.exe --register-browser
 
 Opening a link while Ceprkac is already running adds a tab in that window.
 
+## Extensions
+
+Drop each unpacked extension folder into `%LOCALAPPDATA%\Ceprkac\Extensions`.
+Each folder must contain its own `manifest.json` at the top level. Restart
+Ceprkac to load additions or remove extensions whose folders were deleted.
+The bundled GSecurity Ad Shield loads separately when present.
+
+Ceprkac no longer runs its HTTPS filtering proxy or installs a filtering
+certificate. YouTube filtering depends on the loaded extensions and may vary.
+An older installation may still have the Ceprkac YouTube Filter certificate
+installed. Verify its thumbprint and provenance before removing it from Windows.
+
 ## Data
+
+Credential suggestions appear after clicking or tabbing into a visible
+login field on a matching site. Use Alt+Down to request suggestions for a
+focused field. Password-only steps fill the selected password field.
 
 All under `%AppData%\Ceprkac`: bookmarks, history, DPAPI passwords, DPAPI payment methods, DPAPI addresses, settings, downloads, window geometry, WebView2 profile.
 

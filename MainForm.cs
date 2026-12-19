@@ -104,7 +104,6 @@ namespace Ceprkac
         private string searchUrlTemplate = "https://www.google.com/search?q={0}";
         private CoreWebView2Environment? sharedEnvironment;
         private InjectedModuleCleaner? moduleCleaner;
-        private YtProxy? ytProxy;
         private DateTime lastProcessRecover = DateTime.MinValue;
         private readonly List<string> pendingExternalUrls = new();
         private DateTime lastCredentialOfferUi = DateTime.MinValue;
@@ -449,7 +448,6 @@ namespace Ceprkac
                 Application.RemoveMessageFilter(this);
                 SaveWindowState();
                 moduleCleaner?.Stop();
-                try { ytProxy?.Stop(); } catch { }
             };
         }
 
@@ -532,8 +530,6 @@ namespace Ceprkac
                         File.AppendAllText(Path.Combine(appDataFolder, "addrbar.log"), $"[STARTUP] Suspicious suggest entries: {string.Join(", ", suspicious)}\n");
                 } catch { }
 
-                // Load or download ad blocklist
-                await LoadOrUpdateBlocklistAsync();
 
                 var userDataFolder = Path.Combine(appDataFolder, "WebView2UserData");
                 Directory.CreateDirectory(userDataFolder);
@@ -541,25 +537,11 @@ namespace Ceprkac
                 if (!await EnsureWebView2RuntimeAsync())
                     return;
 
-                // Start the local YouTube-filter proxy and point WebView2 at it. The proxy
-                // MITM-decrypts only youtube.com hosts to strip ad payloads from the /watch
-                // document and /youtubei/v1/player responses (removing the pre-roll server-side);
-                // all other hosts are tunneled untouched. If the proxy fails to start we fall
-                // back to a direct connection (video plays, with ads).
-                string proxyArg = "";
-                try
-                {
-                    ytProxy = new YtProxy();
-                    ytProxy.Start();
-                    if (ytProxy.Running)
-                        proxyArg = $" --proxy-server=127.0.0.1:{ytProxy.Port}";
-                }
-                catch { }
 
                 try
                 {
                     var envOpts = new CoreWebView2EnvironmentOptions(
-                        "--no-first-run --disable-background-networking --disable-features=msSmartScreenProtection" + proxyArg);
+                        "--no-first-run --disable-background-networking --disable-features=msSmartScreenProtection");
                     // Required for loading the bundled GSecurity Ad Shield extension.
                     envOpts.AreBrowserExtensionsEnabled = true;
                     sharedEnvironment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
@@ -1097,7 +1079,7 @@ namespace Ceprkac
                 await webView.EnsureCoreWebView2Async(sharedEnvironment);
                 var core = webView.CoreWebView2;
                 if (core != null)
-                    await EnsureAdShieldExtensionAsync(core);
+                    await EnsureExtensionsAsync(core);
                 if (core != null)
                 {
                     // Use WebView2's native autofill, password save, accelerator keys
@@ -1120,21 +1102,12 @@ namespace Ceprkac
                                 statusLabel.Text = "Page failed to load (" + e.WebErrorStatus + ")";
                             return;
                         }
-                        TryAutoFillCredentials(tab);
                         TryAutoFillWallet(tab);
-                        InjectAdElementHider(tab);
                     };
                     core.DocumentTitleChanged += (_, _) => { tab.Title = core.DocumentTitle ?? "New Tab"; if (ActiveTab == tab) Text = tab.Title + " - Ceprkac"; tabStrip.Invalidate(); };
                     WireAddressAndAutofillEvents(tab, core);
                     core.NewWindowRequested += (_, args) =>
                     {
-                        var uri = (args.Uri ?? "").ToLower();
-                        if (IsAdUrl(uri))
-                        {
-                            args.Handled = true;
-                            adsBlockedCount++;
-                            return;
-                        }
                         // Open window.open in a real tab and keep window.opener (GBrowser behaviour).
                         args.Handled = true;
                         var deferral = args.GetDeferral();
@@ -1170,32 +1143,6 @@ namespace Ceprkac
                     _ = core.AddScriptToExecuteOnDocumentCreatedAsync(FedCmSuppressJs);
                     _ = core.AddScriptToExecuteOnDocumentCreatedAsync(ExternalSchemeBridgeJs);
 
-                    // Block navigations to ad domains - cancel and auto-close empty tabs
-                    core.NavigationStarting += (_, navArgs) =>
-                    {
-                        var navUri = (navArgs.Uri ?? "").ToLower();
-                        if (IsAdUrl(navUri))
-                        {
-                            navArgs.Cancel = true;
-                            adsBlockedCount++;
-                            // If this tab has no real content (was just opened for the ad), close it
-                            var tabUrl = (tab.Url ?? "").ToLower();
-                            bool isEmptyTab = string.IsNullOrEmpty(tabUrl) || tabUrl == "about:blank" ||
-                                tabUrl.StartsWith("data:") || IsAdUrl(tabUrl);
-                            if (isEmptyTab && tabStrip.Tabs.Count > 1)
-                            {
-                                _ = Task.Delay(100).ContinueWith(_ =>
-                                {
-                                    try { Invoke(() => { int ti = tabStrip.Tabs.IndexOf(tab); if (ti >= 0) CloseTab(ti); }); } catch { }
-                                });
-                            }
-                            else
-                            {
-                                // Tab has real content - just go back
-                                if (core.CanGoBack) core.GoBack();
-                            }
-                        }
-                    };
 
                     // Handle window.close() from auth flows - close the tab
                     core.WindowCloseRequested += (_, _) =>
@@ -1218,9 +1165,6 @@ namespace Ceprkac
                         }
                     };
 
-                    // Ad blocker - network-level request blocking. Awaited so the YouTube
-                    // main-world JSON stripper is registered before this tab navigates.
-                    await SetupAdBlocker(core);
                 }
                 if (!string.IsNullOrWhiteSpace(navUrl)) NavigateTab(tab, navUrl);
                 if (tab.FocusOmnibox) FocusAddressBar(selectAll: true);
@@ -1303,7 +1247,7 @@ namespace Ceprkac
                     _ = popupCore.AddScriptToExecuteOnDocumentCreatedAsync(ContextCaptureJs);
                     _ = popupCore.AddScriptToExecuteOnDocumentCreatedAsync(ExternalSchemeBridgeJs);
                     _ = popupCore.AddScriptToExecuteOnDocumentCreatedAsync(AutofillAssistJs);
-                    popupCore.WebMessageReceived += (_, args) => OnWebMessage(parentTab, args);
+                    popupCore.WebMessageReceived += (_, args) => OnWebMessage(parentTab, args, popupCore);
                 }
                 catch (Exception ex) { Logger.Error("POPUP", "wire password features", ex); }
 
@@ -1383,7 +1327,7 @@ namespace Ceprkac
             await webView.EnsureCoreWebView2Async(sharedEnvironment);
             var core = webView.CoreWebView2;
             if (core != null)
-                await EnsureAdShieldExtensionAsync(core);
+                await EnsureExtensionsAsync(core);
             if (core != null)
             {
                 core.Settings.IsGeneralAutofillEnabled = true;
@@ -1396,15 +1340,8 @@ namespace Ceprkac
                     tab.IsLoading = false;
                     UpdateTabState(tab);
                     tabStrip.Invalidate();
-                    // New-window tabs (a video opened from a search-engine result via
-                    // target=_blank/window.open) need the DOM + player ad scrubber too. Without
-                    // this the new window relied solely on the main-world CDP script; if that
-                    // missed the first document, ads played until a manual refresh. YouTubeAdBlockerJs
-                    // hides ad elements and fast-forwards playing video ads as a reactive net.
-                    InjectAdElementHider(tab);
                     if (e.IsSuccess)
                     {
-                        TryAutoFillCredentials(tab);
                         TryAutoFillWallet(tab);
                     }
                 };
@@ -1412,13 +1349,6 @@ namespace Ceprkac
                 WireAddressAndAutofillEvents(tab, core);
                 core.WindowCloseRequested += (_, _) => { int ti = tabStrip.Tabs.IndexOf(tab); if (ti >= 0) CloseTab(ti); };
                 WireSharedCoreEvents(tab, core);
-                // Awaited so the YouTube main-world JSON stripper is registered BEFORE the
-                // opener starts navigating this new window. When a YouTube video is opened via
-                // window.open / target=_blank (e.g. from a search-engine result), the parent
-                // begins navigation as soon as args.NewWindow is assigned - which is right after
-                // this method returns. Registering the CDP script first is what removes the
-                // "ads until refresh" symptom on that path.
-                await SetupAdBlocker(core);
                 _ = core.AddScriptToExecuteOnDocumentCreatedAsync(AutofillAssistJs);
                 _ = core.AddScriptToExecuteOnDocumentCreatedAsync(ContextCaptureJs);
                 _ = core.AddScriptToExecuteOnDocumentCreatedAsync(FedCmSuppressJs);
@@ -1444,7 +1374,7 @@ namespace Ceprkac
                     if (!string.IsNullOrWhiteSpace(hover))
                         statusLabel.Text = hover;
                     else
-                        statusLabel.Text = $"Ready | Ads blocked: {adsBlockedCount} | Domains: {BlockedAdDomains.Count}";
+                        statusLabel.Text = "Ready";
                 }
                 catch { }
             };
@@ -1474,7 +1404,6 @@ namespace Ceprkac
                 if (!string.Equals(tab.LastSourceAutoFillUrl, tab.Url, StringComparison.OrdinalIgnoreCase))
                 {
                     tab.LastSourceAutoFillUrl = tab.Url;
-                    TryAutoFillCredentials(tab);
                     TryAutoFillWallet(tab);
                 }
             };
@@ -1563,7 +1492,7 @@ namespace Ceprkac
             fwdBtn.Enabled = core?.CanGoForward ?? false;
             fwdBtn.ForeColor = fwdBtn.Enabled ? Color.White : Theme.ForeDim;
             SyncAddressBarFromTab(tab);
-            statusLabel.Text = $"Ready | Ads blocked: {adsBlockedCount} | Domains: {BlockedAdDomains.Count}";
+            statusLabel.Text = "Ready";
             var currentUrl = tab.WebView.Source?.AbsoluteUri ?? tab.Url ?? "";
             bool bookmarked = BookmarkExistsInTree(bookmarks, currentUrl);
             bookmarkBtn.StarFilled = bookmarked;

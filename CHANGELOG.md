@@ -1,4 +1,12 @@
 # Changelog
+## 1.0.4 - 2026-12-19
+Installer: `Ceprkac-1.0.4-Setup.exe`
+### Extensions and credentials
+- Removed built-in ad filtering and the HTTPS proxy. GSecurity Ad Shield remains bundled as an extension.
+- Load unpacked extensions from `%LOCALAPPDATA%\Ceprkac\Extensions` on startup.
+- Offer saved credentials only for matching sites after interaction with a visible login field. Password-only steps are supported.
+- Stop installing the Ceprkac filtering certificate. Existing certificates are left unchanged.
+
 ## 1.0.3 - 2026-12-13
 Installer: `Ceprkac-1.0.3-Setup.exe`
 ### Ad blocking

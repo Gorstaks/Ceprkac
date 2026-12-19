@@ -1,6 +1,6 @@
 ; Ceprkac Inno Setup Script
 #define MyAppName "Ceprkac"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.0.4"
 #define MyAppPublisher "Ceprkac"
 #define MyAppExeName "Ceprkac.exe"
 #define MyAppIcon "Ceprkac.ico"
@@ -35,7 +35,6 @@ Source: "bin\publish\{#MyAppExeName}.config"; DestDir: "{app}"; Flags: ignorever
 Source: "bin\publish\{#MyAppIcon}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "bin\publish\*.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "bin\publish\*.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "bin\publish\blocklist.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "bin\publish\Extensions\*"; DestDir: "{app}\Extensions"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -84,11 +83,5 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyApp
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: "Path"; ValueData: "{app}"
 
 [Run]
-; Install the YouTube-filter proxy's root certificate into LocalMachine Trusted Root while
-; setup is elevated, so the browser never has to show a certificate prompt at runtime.
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--install-cert"; StatusMsg: "Installing ad-filter certificate..."; Flags: waituntilterminated runhidden
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-browser"; StatusMsg: "Registering as default browser..."; Flags: waituntilterminated; Tasks: defaultbrowser
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-
-[UninstallRun]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-cert"; Flags: waituntilterminated runhidden; RunOnceId: "RemoveCeprkacCert"

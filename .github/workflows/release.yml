@@ -49,6 +49,9 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Build
         shell: cmd
         run: build.bat
@@ -58,7 +61,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = @(Get-ChildItem releases\*\*.exe -File | ForEach-Object FullName)
+          $files = @(Get-ChildItem "releases\${{ steps.ver.outputs.version }}\*.exe" -File | ForEach-Object FullName)
           if ($files.Count -eq 0) { throw 'No release files produced' }
           gh release create "v${{ steps.ver.outputs.version }}" @files `
             --title "Ceprkac ${{ steps.ver.outputs.version }}" `

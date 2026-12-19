@@ -43,21 +43,6 @@ namespace Ceprkac
                 try { BrowserRegistration.RegisterAndRequestDefault(); } catch { }
                 return;
             }
-            // Called by the (elevated) installer: generate the proxy root cert and install it
-            // into the LocalMachine Trusted Root store. Because setup is elevated this is silent,
-            // so at normal (non-elevated) launch the cert already exists and the proxy never has
-            // to prompt. No UI - runs headless and exits.
-            if (parsed.InstallCert)
-            {
-                try { YtProxy.InstallRootCertToLocalMachine(); } catch { }
-                return;
-            }
-            if (parsed.UninstallCert)
-            {
-                try { YtProxy.UninstallRootCertFromLocalMachine(); } catch { }
-                return;
-            }
-
             InjectedModuleCleaner.StartGlobal();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (_, e) =>
@@ -132,8 +117,6 @@ namespace Ceprkac
         private sealed class ParsedArgs
         {
             public bool RegisterBrowser;
-            public bool InstallCert;
-            public bool UninstallCert;
             public readonly List<string> Urls = new();
         }
 
@@ -150,10 +133,6 @@ namespace Ceprkac
                     p.RegisterBrowser = true;
                     continue;
                 }
-                if (a.Equals("--install-cert", StringComparison.OrdinalIgnoreCase))
-                { p.InstallCert = true; continue; }
-                if (a.Equals("--uninstall-cert", StringComparison.OrdinalIgnoreCase))
-                { p.UninstallCert = true; continue; }
                 if (a.Equals("--after-webview2", StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (a.StartsWith("-", StringComparison.Ordinal) || a.StartsWith("/", StringComparison.Ordinal))
