@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.6
+Installer: `Ceprkac-1.0.6-Setup.exe`
+- Bundled the **ISDCAC** (I still don't care about cookies) and **uBlock Origin** extensions.
 ## 1.0.5
 Installer: `Ceprkac-1.0.5-Setup.exe`
 - Added **Export Passwords (CSV)...** to the menu. Writes Chrome-format CSV (`name,url,username,password,note`).
