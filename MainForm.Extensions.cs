@@ -35,26 +35,24 @@ namespace Ceprkac
 
                 var folders = Directory.GetDirectories(userDir)
                     .Where(d => File.Exists(Path.Combine(d, "manifest.json"))).ToList();
-                string bundle = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Extensions", "GSecurityAdShield");
+                string bundleRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Extensions");
+                string bundle = Path.Combine(bundleRoot, "GSecurityAdShield");
                 string legacyMarker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "Ceprkac", "adshield.version");
                 string legacyFolder = Path.Combine(userDir, "GSecurityAdShield");
                 bool migrateLegacy = File.Exists(legacyMarker) && File.Exists(Path.Combine(bundle, "manifest.json"));
                 if (migrateLegacy) folders.RemoveAll(d => string.Equals(d, legacyFolder, StringComparison.OrdinalIgnoreCase));
-                if (File.Exists(Path.Combine(bundle, "manifest.json")))
+                if (Directory.Exists(bundleRoot))
                 {
-                    using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(bundle, "manifest.json")));
-                    string version = manifest.RootElement.GetProperty("version").GetString() ?? "unknown";
-                    // Version is supplied by the shipped manifest, but must still be a safe path component.
-                    if (version.Length == 0 || version.Split('.').Any(part => part.Length == 0) ||
-                        version.Any(c => !char.IsDigit(c) && c != '.'))
-                        throw new InvalidDataException("Invalid bundled extension version");
-                    string copy = Path.Combine(local, "BundledExtensions", "GSecurityAdShield", version);
-                    if (!File.Exists(Path.Combine(copy, "manifest.json")))
+                    foreach (string source in Directory.GetDirectories(bundleRoot))
                     {
-                        CopyExtensionDirectory(bundle, copy);
+                        try
+                        {
+                            string? copy = PrepareBundledExtension(local, source);
+                            if (copy != null) folders.Add(copy);
+                        }
+                        catch (Exception ex) { Logger.Error("EXTENSIONS", "Preparing bundled " + source, ex); }
                     }
-                    folders.Add(copy);
                 }
 
                 var profile = core.Profile;
@@ -95,6 +93,24 @@ namespace Ceprkac
                 File.WriteAllText(stateFile, JsonSerializer.Serialize(tracked));
             }
             catch (Exception ex) { Logger.Error("EXTENSIONS", "Loading extensions", ex); }
+        }
+
+        // Copies a shipped extension to a per-version folder under LocalAppData so
+        // WebView2 gets a writable, stable path. Returns null if the folder is not an extension.
+        private static string? PrepareBundledExtension(string local, string source)
+        {
+            string manifestPath = Path.Combine(source, "manifest.json");
+            if (!File.Exists(manifestPath)) return null;
+            using var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            string version = manifest.RootElement.GetProperty("version").GetString() ?? "";
+            // Version is supplied by the shipped manifest, but must still be a safe path component.
+            if (version.Length == 0 || version.Split('.').Any(part => part.Length == 0) ||
+                version.Any(c => !char.IsDigit(c) && c != '.'))
+                throw new InvalidDataException("Invalid bundled extension version");
+            string copy = Path.Combine(local, "BundledExtensions", Path.GetFileName(source), version);
+            if (!File.Exists(Path.Combine(copy, "manifest.json")))
+                CopyExtensionDirectory(source, copy);
+            return copy;
         }
 
         private static void CopyExtensionDirectory(string source, string destination)

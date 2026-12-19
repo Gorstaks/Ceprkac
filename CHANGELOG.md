@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.7
+Installer: `Ceprkac-1.0.7-Setup.exe`
+- Load every bundled extension in `Extensions\`, not only GSecurity Ad Shield. Fixes ISDCAC and uBlock Origin not loading in 1.0.6.
 ## 1.0.6
 Installer: `Ceprkac-1.0.6-Setup.exe`
 - Bundled the **ISDCAC** (I still don't care about cookies) and **uBlock Origin** extensions.
