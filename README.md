@@ -81,7 +81,8 @@ login field on a matching site. Use Alt+Down to request suggestions for a
 focused field. Password-only steps fill the selected password field.
 Choosing an account fills the paired visible current-password field when
 present. Login dialogs that rerender after username entry are checked again
-briefly for the paired field.
+briefly for the paired field. Open shadow roots and same-origin frames are
+also checked when no closer pairing is available.
 Detection uses HTML autocomplete attributes and login form structure across
 languages, including forms labelled “Korisničko ime” and “Lozinka”. On
 username-only pages without autocomplete, a recognizable login context or

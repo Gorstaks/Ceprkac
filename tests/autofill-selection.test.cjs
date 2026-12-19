@@ -79,3 +79,24 @@ test('switching accounts replaces the paired password', () => {
   assert.equal(user.value, 'alice');
   assert.equal(password.value, 'secret');
 });
+
+test('finds a unique password in a separate open shadow root', () => {
+  const user = new Input('text'), password = new Input('password');
+  const shadow = { querySelectorAll(sel) { return sel === '*' ? [] : [password]; } };
+  user.ownerDocument = {
+    querySelectorAll(sel) { return sel === '*' ? [{ shadowRoot: shadow }] : []; },
+  };
+  assert.equal(run(user), true);
+  assert.equal(user.value, 'alice');
+  assert.equal(password.value, 'secret');
+});
+
+test('does not guess between multiple visible passwords', () => {
+  const user = new Input('text'), first = new Input('password'), second = new Input('password');
+  user.ownerDocument = {
+    querySelectorAll(sel) { return sel === '*' ? [] : [first, second]; },
+  };
+  assert.equal(run(user), true);
+  assert.equal(first.value, '');
+  assert.equal(second.value, '');
+});

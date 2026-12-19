@@ -562,9 +562,11 @@ namespace Ceprkac
                 return style.visibility !== 'hidden' && style.display !== 'none';
             }
             function setValue(input, text){
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
-                input.dispatchEvent(new Event('input', {bubbles:true}));
-                input.dispatchEvent(new Event('change', {bubbles:true}));
+                var view = input.ownerDocument && input.ownerDocument.defaultView ||
+                    (typeof window !== 'undefined' ? window : {HTMLInputElement:HTMLInputElement, Event:Event});
+                Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, 'value').set.call(input, text);
+                input.dispatchEvent(new view.Event('input', {bubbles:true, composed:true}));
+                input.dispatchEvent(new view.Event('change', {bubbles:true, composed:true}));
             }
             function parentOf(node){
                 return node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
@@ -575,6 +577,20 @@ namespace Ceprkac
                     return visible(input) &&
                         (input.autocomplete || '').toLowerCase().split(/\s+/).indexOf('new-password') < 0;
                 });
+            }
+            function deepInputs(root, selector){
+                if (!root || !root.querySelectorAll) return [];
+                var result = Array.prototype.slice.call(root.querySelectorAll(selector));
+                Array.prototype.forEach.call(root.querySelectorAll('*'), function(node){
+                    if (node.shadowRoot) result = result.concat(deepInputs(node.shadowRoot, selector));
+                    if (node.tagName === 'IFRAME'){
+                        try {
+                            if (node.contentDocument && node.contentWindow.location.origin.toLowerCase() === origin.toLowerCase())
+                                result = result.concat(deepInputs(node.contentDocument, selector));
+                        } catch(e) {}
+                    }
+                });
+                return result;
             }
             function passwordFor(input){
                 if (input.form){
@@ -591,7 +607,10 @@ namespace Ceprkac
                     if (passwords.length === 1) return passwords[0];
                     if (parent.tagName === 'BODY') break;
                 }
-                return null;
+                var all = deepInputs(input.ownerDocument || (typeof document !== 'undefined' ? document : null), 'input[type=""password""]').filter(function(p){
+                    return visible(p) && (p.autocomplete || '').toLowerCase().split(/\s+/).indexOf('new-password') < 0;
+                });
+                return all.length === 1 ? all[0] : null;
             }
             if (location.origin.toLowerCase() !== origin.toLowerCase() || !visible(el)) return false;
             var type = (el.type || '').toLowerCase();
@@ -603,7 +622,7 @@ namespace Ceprkac
                 if (location.origin.toLowerCase() !== origin.toLowerCase()) return;
                 var user = el;
                 if (!user.isConnected && typeof document !== 'undefined'){
-                    var replacements = Array.prototype.slice.call(document.querySelectorAll('input')).filter(function(x){
+                    var replacements = deepInputs(document, 'input').filter(function(x){
                         return visible(x) && /^(text|email|tel)$/.test((x.type || '').toLowerCase()) && x.value === value;
                     });
                     if (replacements.length !== 1) return;

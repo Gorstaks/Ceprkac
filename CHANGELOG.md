@@ -4,6 +4,7 @@ Installer: `Ceprkac-1.0.4-Setup.exe`
 ### Login fixes
 - Detect localized login fields and offer accounts in email-or-username dialogs.
 - Fill the paired password after choosing an account, including when a login dialog rerenders.
+- Check open shadow roots and same-origin frames for a unique visible password field.
 
 ### Extensions and credentials
 - Removed built-in ad filtering and the HTTPS proxy. GSecurity Ad Shield remains bundled as an extension.
