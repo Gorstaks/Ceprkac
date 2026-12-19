@@ -1,4 +1,10 @@
 # Changelog
+## 1.0.5 - 2026-12-19
+Installer: `Ceprkac-1.0.5-Setup.exe`
+### Credentials
+- Detect localized login fields using autocomplete and form structure, including Croatian labels and vBulletin field names.
+- Limit suggestions on ambiguous or unrelated fields and add regression tests.
+
 ## 1.0.4 - 2026-12-19
 Installer: `Ceprkac-1.0.4-Setup.exe`
 ### Extensions and credentials

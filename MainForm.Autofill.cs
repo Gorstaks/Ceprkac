@@ -1015,36 +1015,75 @@ namespace Ceprkac
   function post(obj){
     try { chrome.webview.postMessage(JSON.stringify(obj)); } catch(e) {}
   }
-  function isUserField(el){
-    if (!el || el.tagName !== 'INPUT') return false;
-    var t = (el.type||'').toLowerCase();
-    if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio' || t === 'file') return false;
-    if (t === 'email' || t === 'tel') return true;
-    var n = ((el.name||'') + ' ' + (el.id||'') + ' ' + (el.autocomplete||'') + ' ' + (el.placeholder||'') + ' ' + (el.getAttribute('aria-label')||'')).toLowerCase();
-    return /user|email|login|identifier|phone|account/.test(n);
+  // Use HTML semantics and form structure so labels can be in any language.
+  function visibleInput(el){
+    if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly || !el.getClientRects().length) return false;
+    var style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none';
+  }
+  function autocompleteTokens(el){ return (el.autocomplete || '').toLowerCase().split(/\s+/); }
+  function isCurrentPassword(el){
+    return visibleInput(el) && (el.type || '').toLowerCase() === 'password' &&
+      autocompleteTokens(el).indexOf('new-password') < 0;
+  }
+  function isTextCandidate(el){
+    if (!visibleInput(el)) return false;
+    var t = (el.type || 'text').toLowerCase(), ac = autocompleteTokens(el);
+    if (t !== 'text' && t !== 'email' && t !== 'tel') return false;
+    if (el.getAttribute('role') === 'searchbox' || /(^|[-_\s])(search|query|q)([-_\s]|$)/i.test((el.name || '') + ' ' + (el.id || ''))) return false;
+    // Exclude fields explicitly designated for unrelated personal information.
+    if (ac.some(function(x){ return /^(name|given-name|family-name|street-address|address-.+|postal-code|cc-.+|new-password|current-password|one-time-code)$/.test(x); })) return false;
+    return true;
+  }
+  function hasUserHint(el){
+    if (autocompleteTokens(el).indexOf('username') >= 0) return true;
+    var hints = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')];
+    if (el.labels) for (var i=0;i<el.labels.length;i++) hints.push(el.labels[i].textContent);
+    var text = hints.join(' ').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+    return /(^|[^\p{L}\p{N}])(username|user|login|identifier|korisnicko[ _-]*ime|korisnik|benutzername|utilisateur|usuario|usuari|nome[ _-]*utente|gebruikersnaam|bruger|anvandarnamn|brukernavn|имя[ _-]*пользователя|логин|用户名|使用者名稱|ユーザー名|아이디)(?=$|[^\p{L}\p{N}])/u.test(text);
+  }
+  function scopeFor(el){
+    if (el.form) return el.form;
+    var parent = el.parentElement;
+    for (var i=0;parent && i<4 && parent.tagName !== 'BODY';i++,parent=parent.parentElement){
+      if (parent.querySelector('input[type=""password""]')) return parent;
+    }
+    return null;
+  }
+  function inputsIn(root){ return root ? Array.prototype.slice.call(root.elements || root.querySelectorAll('input')) : []; }
+  function userForPassword(pw){
+    var inputs = inputsIn(scopeFor(pw));
+    var passwords = inputs.filter(isCurrentPassword);
+    if (passwords.length !== 1 || passwords[0] !== pw) return null;
+    var candidates = inputs.filter(isTextCandidate);
+    var hinted = candidates.filter(hasUserHint);
+    if (hinted.length === 1) return hinted[0];
+    if (hinted.length > 1) return null;
+    // A single visible text field in the same login form works in any language.
+    return candidates.length === 1 ? candidates[0] : null;
   }
   function collect(form){
-    var root = form || document;
-    var pw = root.querySelector('input[type=""password""]');
-    if (!pw || !pw.value) return null;
-    var user = null;
-    var cands = root.querySelectorAll('input[type=""email""],input[type=""tel""],input[type=""text""],input:not([type])');
-    for (var i=0;i<cands.length;i++){
-      if (isUserField(cands[i]) && cands[i].value) { user = cands[i]; break; }
-    }
-    return { url: location.href, username: user ? user.value : '', password: pw.value };
+    var inputs = inputsIn(form);
+    var pws = inputs.filter(isCurrentPassword);
+    if (pws.length !== 1 || !pws[0].value) return null;
+    var user = userForPassword(pws[0]);
+    return { url: location.href, username: user ? user.value : '', password: pws[0].value };
   }
   function credentialField(el){
-    if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly || !el.getClientRects().length) return '';
-    var style = getComputedStyle(el);
-    if (style.visibility === 'hidden' || style.display === 'none') return '';
-    var type = (el.type || '').toLowerCase(), ac = (el.autocomplete || '').toLowerCase();
-    if (type === 'password') return ac === 'new-password' ? '' : 'password';
-    if (type !== 'text' && type !== 'email' && type !== 'tel') return '';
-    var hints = [el.name, el.id, ac].join(' ').toLowerCase();
-    if (ac === 'username' || /(^|\s)(username|identifierid|identifier|login)(\s|$)/.test(hints)) return 'username';
-    if (type === 'email' && /signin|login|account|auth/i.test(location.pathname)) return 'username';
-    return '';
+    if (!visibleInput(el)) return '';
+    var type = (el.type || 'text').toLowerCase();
+    if (type === 'password') return isCurrentPassword(el) ? 'password' : '';
+    if (!isTextCandidate(el)) return '';
+    if (autocompleteTokens(el).indexOf('username') >= 0) return 'username';
+    var scope = scopeFor(el), inputs = inputsIn(scope), pws = inputs.filter(isCurrentPassword);
+    if (pws.length === 1 && userForPassword(pws[0]) === el) return 'username';
+    // On username-first forms, accept a single candidate when the form itself
+    // identifies a login. Otherwise require a field hint and a login page.
+    if (pws.length) return '';
+    var loginContext = /sign[-_ ]?in|log[-_ ]?in|auth|prijav/i;
+    var formContext = scope ? [scope.id, scope.getAttribute('action')].join(' ') : '';
+    if (el.form && loginContext.test(formContext) && inputs.filter(isTextCandidate).length === 1) return 'username';
+    return hasUserHint(el) && loginContext.test([location.pathname, formContext].join(' ')) ? 'username' : '';
   }
   var tabGesture = 0;
   document.addEventListener('keydown', function(e){

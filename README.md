@@ -2,11 +2,11 @@
 
 A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/Gorstaks/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
 
-[![version](https://img.shields.io/badge/version-1.0.4-blue?style=flat-square)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-1.0.5-blue?style=flat-square)](CHANGELOG.md)
 [![.NET](https://img.shields.io/badge/.NET-Framework%204.8-512BD4?style=flat-square)](#requirements)
 [![engine](https://img.shields.io/badge/engine-WebView2%20(Chromium)-orange?style=flat-square)](#requirements)
 
-**Download:** [Ceprkac 1.0.4 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
+**Download:** [Ceprkac 1.0.5 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -48,7 +48,7 @@ dotnet run --project Ceprkac.csproj
 build.bat
 ```
 
-Output: `releases\1.0.4\Ceprkac-1.0.4-Setup.exe`
+Output: `releases\1.0.5\Ceprkac-1.0.5-Setup.exe`
 
 ## Default browser
 
@@ -79,6 +79,10 @@ installed. Verify its thumbprint and provenance before removing it from Windows.
 Credential suggestions appear after clicking or tabbing into a visible
 login field on a matching site. Use Alt+Down to request suggestions for a
 focused field. Password-only steps fill the selected password field.
+Detection uses HTML autocomplete attributes and login form structure across
+languages, including forms labelled “Korisničko ime” and “Lozinka”. On
+username-only pages without autocomplete, a recognizable login context or
+field label is still needed. Ambiguous forms are skipped.
 
 All under `%AppData%\Ceprkac`: bookmarks, history, DPAPI passwords, DPAPI payment methods, DPAPI addresses, settings, downloads, window geometry, WebView2 profile.
 
