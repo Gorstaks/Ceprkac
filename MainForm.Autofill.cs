@@ -223,6 +223,45 @@ namespace Ceprkac
             }
         }
 
+        private void ExportPasswordsCsv()
+        {
+            if (savedPasswords.Count == 0)
+            {
+                MessageBox.Show(this, "No saved passwords to export.", "Ceprkac", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(this,
+                "The CSV file will contain your passwords in PLAIN TEXT.\r\n\r\nDelete it after importing it elsewhere. Continue?",
+                "Export Passwords (CSV)", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+            using var dlg = new SaveFileDialog
+            {
+                Title = "Export Passwords (Chrome CSV format)",
+                Filter = "CSV Files (*.csv)|*.csv|All Files|*.*",
+                FileName = "Ceprkac Passwords.csv",
+                RestoreDirectory = true,
+            };
+            if (ShowShellDialog(dlg) != DialogResult.OK) return;
+
+            try
+            {
+                static string Q(string? s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
+                var sb = new StringBuilder("name,url,username,password,note\r\n");
+                foreach (var c in savedPasswords)
+                {
+                    string name = Uri.TryCreate(c.Url, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.Host) ? u.Host : c.Url;
+                    sb.Append(Q(name)).Append(',').Append(Q(c.Url)).Append(',').Append(Q(c.Username)).Append(',').Append(Q(c.Password)).Append(",\"\"\r\n");
+                }
+                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(false));
+                Logger.Log("PASSWORDS", $"Exported {savedPasswords.Count} password(s) to CSV.");
+                statusLabel.Text = $"Exported {savedPasswords.Count} passwords.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Export failed:\r\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void ClearPasswords()
         {
             if (MessageBox.Show(this, "Clear all saved passwords?", "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;

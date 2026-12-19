@@ -1,4 +1,8 @@
 # Changelog
+## 1.0.5
+Installer: `Ceprkac-1.0.5-Setup.exe`
+- Added **Export Passwords (CSV)...** to the menu. Writes Chrome-format CSV (`name,url,username,password,note`).
+
 ## 1.0.4 - 2026-12-19
 Installer: `Ceprkac-1.0.4-Setup.exe`
 ### Login fixes

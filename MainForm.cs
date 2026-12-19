@@ -364,6 +364,7 @@ namespace Ceprkac
             menuStrip.Items.Add(new ToolStripSeparator());
             menuStrip.Items.Add(new ToolStripMenuItem("Manage Passwords...", null, (_, _) => ManagePasswords()) { ForeColor = Color.White, BackColor = Theme.ActiveTab });
             menuStrip.Items.Add(new ToolStripMenuItem("Import Passwords (CSV)...", null, (_, _) => ImportPasswordsCsv()) { ForeColor = Color.White, BackColor = Theme.ActiveTab });
+            menuStrip.Items.Add(new ToolStripMenuItem("Export Passwords (CSV)...", null, (_, _) => ExportPasswordsCsv()) { ForeColor = Color.White, BackColor = Theme.ActiveTab });
             menuStrip.Items.Add(new ToolStripMenuItem("Clear Saved Passwords", null, (_, _) => ClearPasswords()) { ForeColor = Color.White, BackColor = Theme.ActiveTab });
             menuStrip.Items.Add(new ToolStripSeparator());
             menuStrip.Items.Add(new ToolStripMenuItem("Wallet (Addresses & Payment)...", null, (_, _) => ManageWallet()) { ForeColor = Color.White, BackColor = Theme.ActiveTab });
