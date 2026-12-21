@@ -929,6 +929,177 @@ namespace Ceprkac
             await core.ExecuteScriptAsync(fillJs);
         }
 
+        // Scrollable list of all credentials hosted inside the picker menu. Shows up to
+        // 8 rows, then a scrollbar; mouse wheel also scrolls.
+        private static ToolStripControlHost BuildScrollableCredentialList(List<ToolStripMenuItem> items)
+        {
+            const int rowH = 28, width = 400, maxVisible = 8;
+            int viewH = Math.Min(items.Count, maxVisible) * rowH;
+            bool needScroll = items.Count > maxVisible;
+            int scrollW = needScroll ? SystemInformation.VerticalScrollBarWidth : 0;
+            var host = new Panel { Size = new Size(width, viewH), BackColor = Theme.ActiveTab };
+            var content = new Panel { Location = Point.Empty, Size = new Size(width - scrollW, items.Count * rowH), BackColor = Theme.ActiveTab };
+            VScrollBar? bar = null;
+            void Wheel(object? s, MouseEventArgs e)
+            {
+                if (bar == null) return;
+                int max = bar.Maximum - bar.LargeChange + 1;
+                int v = Math.Max(0, Math.Min(bar.Value - Math.Sign(e.Delta) * rowH, max));
+                bar.Value = v;
+                content.Top = -v;
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                var row = new Label
+                {
+                    Text = it.Text,
+                    ForeColor = Color.White,
+                    BackColor = Theme.ActiveTab,
+                    AutoEllipsis = true,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(10, 0, 4, 0),
+                    Bounds = new Rectangle(0, i * rowH, width - scrollW, rowH),
+                    Cursor = Cursors.Hand,
+                };
+                row.MouseEnter += (_, _) => row.BackColor = Color.FromArgb(70, 70, 80);
+                row.MouseLeave += (_, _) => row.BackColor = Theme.ActiveTab;
+                row.Click += (_, _) => it.PerformClick();
+                row.MouseWheel += Wheel;
+                content.Controls.Add(row);
+            }
+            content.MouseWheel += Wheel;
+            host.MouseWheel += Wheel;
+            host.Controls.Add(content);
+            if (needScroll)
+            {
+                bar = new VScrollBar
+                {
+                    Dock = DockStyle.Right,
+                    Minimum = 0,
+                    Maximum = items.Count * rowH - 1,
+                    LargeChange = viewH,
+                    SmallChange = rowH,
+                };
+                bar.Scroll += (_, _) => content.Top = -bar.Value;
+                host.Controls.Add(bar);
+            }
+            return new ToolStripControlHost(host) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = host.Size };
+        }
+        // Scrollable list of all credentials hosted inside the picker menu. Shows up to
+        // 8 rows, then a scrollbar; mouse wheel also scrolls.
+        private static ToolStripControlHost BuildScrollableCredentialList(List<ToolStripMenuItem> items)
+        {
+            const int rowH = 28, width = 400, maxVisible = 8;
+            int viewH = Math.Min(items.Count, maxVisible) * rowH;
+            bool needScroll = items.Count > maxVisible;
+            int scrollW = needScroll ? SystemInformation.VerticalScrollBarWidth : 0;
+            var host = new Panel { Size = new Size(width, viewH), BackColor = Theme.ActiveTab };
+            var content = new Panel { Location = Point.Empty, Size = new Size(width - scrollW, items.Count * rowH), BackColor = Theme.ActiveTab };
+            VScrollBar? bar = null;
+            void Wheel(object? s, MouseEventArgs e)
+            {
+                if (bar == null) return;
+                int max = bar.Maximum - bar.LargeChange + 1;
+                int v = Math.Max(0, Math.Min(bar.Value - Math.Sign(e.Delta) * rowH, max));
+                bar.Value = v;
+                content.Top = -v;
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                var row = new Label
+                {
+                    Text = it.Text,
+                    ForeColor = Color.White,
+                    BackColor = Theme.ActiveTab,
+                    AutoEllipsis = true,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(10, 0, 4, 0),
+                    Bounds = new Rectangle(0, i * rowH, width - scrollW, rowH),
+                    Cursor = Cursors.Hand,
+                };
+                row.MouseEnter += (_, _) => row.BackColor = Color.FromArgb(70, 70, 80);
+                row.MouseLeave += (_, _) => row.BackColor = Theme.ActiveTab;
+                row.Click += (_, _) => it.PerformClick();
+                row.MouseWheel += Wheel;
+                content.Controls.Add(row);
+            }
+            content.MouseWheel += Wheel;
+            host.MouseWheel += Wheel;
+            host.Controls.Add(content);
+            if (needScroll)
+            {
+                bar = new VScrollBar
+                {
+                    Dock = DockStyle.Right,
+                    Minimum = 0,
+                    Maximum = items.Count * rowH - 1,
+                    LargeChange = viewH,
+                    SmallChange = rowH,
+                };
+                bar.Scroll += (_, _) => content.Top = -bar.Value;
+                host.Controls.Add(bar);
+            }
+            return new ToolStripControlHost(host) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = host.Size };
+        }
+        // Scrollable list of all credentials hosted inside the picker menu. Shows up to
+        // 8 rows, then a scrollbar; mouse wheel also scrolls.
+        private static ToolStripControlHost BuildScrollableCredentialList(List<ToolStripMenuItem> items)
+        {
+            const int rowH = 28, width = 400, maxVisible = 8;
+            int viewH = Math.Min(items.Count, maxVisible) * rowH;
+            bool needScroll = items.Count > maxVisible;
+            int scrollW = needScroll ? SystemInformation.VerticalScrollBarWidth : 0;
+            var host = new Panel { Size = new Size(width, viewH), BackColor = Theme.ActiveTab };
+            var content = new Panel { Location = Point.Empty, Size = new Size(width - scrollW, items.Count * rowH), BackColor = Theme.ActiveTab };
+            VScrollBar? bar = null;
+            void Wheel(object? s, MouseEventArgs e)
+            {
+                if (bar == null) return;
+                int max = bar.Maximum - bar.LargeChange + 1;
+                int v = Math.Max(0, Math.Min(bar.Value - Math.Sign(e.Delta) * rowH, max));
+                bar.Value = v;
+                content.Top = -v;
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                var row = new Label
+                {
+                    Text = it.Text,
+                    ForeColor = Color.White,
+                    BackColor = Theme.ActiveTab,
+                    AutoEllipsis = true,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(10, 0, 4, 0),
+                    Bounds = new Rectangle(0, i * rowH, width - scrollW, rowH),
+                    Cursor = Cursors.Hand,
+                };
+                row.MouseEnter += (_, _) => row.BackColor = Color.FromArgb(70, 70, 80);
+                row.MouseLeave += (_, _) => row.BackColor = Theme.ActiveTab;
+                row.Click += (_, _) => it.PerformClick();
+                row.MouseWheel += Wheel;
+                content.Controls.Add(row);
+            }
+            content.MouseWheel += Wheel;
+            host.MouseWheel += Wheel;
+            host.Controls.Add(content);
+            if (needScroll)
+            {
+                bar = new VScrollBar
+                {
+                    Dock = DockStyle.Right,
+                    Minimum = 0,
+                    Maximum = items.Count * rowH - 1,
+                    LargeChange = viewH,
+                    SmallChange = rowH,
+                };
+                bar.Scroll += (_, _) => content.Top = -bar.Value;
+                host.Controls.Add(bar);
+            }
+            return new ToolStripControlHost(host) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = host.Size };
+        }
         // Non-modal menu - never ShowDialog. A modal dialog blocked the page so the user
         // could not type a password by hand (especially with multiple saved logins).
         private void ShowCredentialPicker(BrowserTab tab, List<SavedCredential> matches, bool passwordOnly = false,
@@ -960,7 +1131,7 @@ namespace Ceprkac
                     ForeColor = Color.White,
                     ShowImageMargin = false,
                     AutoClose = true,
-                    MaximumSize = new Size(420, 320),
+                    MaximumSize = new Size(440, 600),
                 };
                 credentialPickerMenu = picker;
                 picker.Items.Add(new ToolStripMenuItem(
@@ -968,6 +1139,9 @@ namespace Ceprkac
                 { Enabled = false, ForeColor = Theme.ForeDim });
                 picker.Items.Add(new ToolStripSeparator());
 
+                var credRows = new List<ToolStripMenuItem>();
+                var credRows = new List<ToolStripMenuItem>();
+                var credRows = new List<ToolStripMenuItem>();
                 foreach (var cred in matches)
                 {
                     var c = cred;
@@ -1014,9 +1188,9 @@ namespace Ceprkac
                             try { Invoke(() => statusLabel.Text = $"Autofill error: {ex.Message}"); } catch { }
                         }
                     };
-                    picker.Items.Add(item);
+                    credRows.Add(item);
                 }
-
+                picker.Items.Add(BuildScrollableCredentialList(credRows));
                 picker.Items.Add(new ToolStripSeparator());
                 var dismiss = new ToolStripMenuItem("Type password manually...")
                 {
