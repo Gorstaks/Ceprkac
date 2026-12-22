@@ -382,8 +382,8 @@ namespace Ceprkac
             var lines = File.ReadAllLines(historyFile)
                 .Where(l => !string.IsNullOrWhiteSpace(l)
                          && l != "about:blank"
-                         && !l.Contains("about%3Ablank", StringComparison.OrdinalIgnoreCase)
-                         && !l.Contains("about:blank", StringComparison.OrdinalIgnoreCase))
+                         && l.IndexOf("about%3Ablank", StringComparison.OrdinalIgnoreCase) < 0
+                         && l.IndexOf("about:blank", StringComparison.OrdinalIgnoreCase) < 0)
                 .Distinct().ToList();
             history.AddRange(lines.Count <= 100 ? lines : lines.GetRange(lines.Count - 100, 100));
         }
@@ -394,8 +394,8 @@ namespace Ceprkac
         {
             if (string.IsNullOrWhiteSpace(url)) return;
             if (url == "about:blank") return;
-            if (url.Contains("about%3Ablank", StringComparison.OrdinalIgnoreCase)) return;
-            if (url.Contains("about:blank", StringComparison.OrdinalIgnoreCase)) return;
+            if (url.IndexOf("about%3Ablank", StringComparison.OrdinalIgnoreCase) >= 0) return;
+            if (url.IndexOf("about:blank", StringComparison.OrdinalIgnoreCase) >= 0) return;
             history.RemoveAll(item => string.Equals(item, url, StringComparison.OrdinalIgnoreCase));
             history.Add(url);
             if (history.Count > 100) history.RemoveRange(0, history.Count - 100);

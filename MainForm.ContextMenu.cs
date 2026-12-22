@@ -20,6 +20,57 @@ namespace Ceprkac
 {
     public partial class MainForm
     {
+        private ContextMenuStrip CreateAddressMenu()
+        {
+            var menu = new ContextMenuStrip();
+            addressBox.Disposed += (_, _) => menu.Dispose();
+            var undo = menu.Items.Add("Undo", null, (_, _) => addressBox.Undo());
+            menu.Items.Add(new ToolStripSeparator());
+            var cut = menu.Items.Add("Cut", null, (_, _) => addressBox.Cut());
+            var copy = menu.Items.Add("Copy", null, (_, _) => addressBox.Copy());
+            var paste = menu.Items.Add("Paste", null, (_, _) => addressBox.Paste());
+            var go = menu.Items.Add("Paste and go", null, (_, _) =>
+            {
+                string text;
+                try { text = Clipboard.GetText().Trim(); } catch { return; }
+                if (text.Length == 0) return;
+                addressBox.AutoCompleteMode = AutoCompleteMode.None;
+                addressBox.Text = text;
+                addressUserEditing = false;
+                if (ActiveTab != null) ActiveTab.FocusOmnibox = false;
+                NavigateCurrentTab(text);
+            });
+            var delete = menu.Items.Add("Delete", null, (_, _) => addressBox.SelectedText = "");
+            menu.Items.Add(new ToolStripSeparator());
+            var all = menu.Items.Add("Select all", null, (_, _) => addressBox.SelectAll());
+            menu.Opening += (_, _) =>
+            {
+                undo.Enabled = addressBox.CanUndo;
+                cut.Enabled = copy.Enabled = delete.Enabled = addressBox.SelectionLength > 0;
+                all.Enabled = addressBox.TextLength > 0;
+                try { paste.Enabled = go.Enabled = Clipboard.ContainsText(); }
+                catch { paste.Enabled = go.Enabled = false; }
+            };
+            return menu;
+        }
+
+        private static void RemoveEmptyMenus(IList<CoreWebView2ContextMenuItem> items)
+        {
+            for (int i = items.Count - 1; i >= 0; i--)
+            {
+                var item = items[i];
+                if (item.Kind == CoreWebView2ContextMenuItemKind.Submenu)
+                {
+                    var children = item.Children;
+                    RemoveEmptyMenus(children);
+                    if (children.Count == 0) items.RemoveAt(i);
+                }
+                else if (item.Kind == CoreWebView2ContextMenuItemKind.Separator &&
+                    (i == 0 || i == items.Count - 1 || items[i+1].Kind == item.Kind))
+                    items.RemoveAt(i);
+            }
+        }
+
         // Captures the real right-click target before WebView2 builds its menu.
         // ContextMenuTarget often reports Kind=Page with empty SourceUri on Discord/CDN
         // images, CSS backgrounds, and in-page viewers - so without this, Lens never appears.
@@ -74,12 +125,13 @@ namespace Ceprkac
         var srcEl = el.querySelector('source');
         if (srcEl) s2 = srcEl.src || srcEl.getAttribute('src') || '';
       }
-      if (s2) return {kind:'video', src:absUrl(s2)};
+      return {kind:tag.toLowerCase(), src:absUrl(s2), element:el};
     }
     if (tag==='A') {
       var href = el.href || '';
       var img = el.querySelector && el.querySelector('img,video');
       if (img) {
+        if (img.tagName==='VIDEO') return mediaFrom(img);
         var is = img.currentSrc || img.src || '';
         if (is) return {kind: (img.tagName||'').toUpperCase()==='VIDEO' ? 'video' : 'image', src:absUrl(is), href:href};
       }
@@ -94,17 +146,24 @@ namespace Ceprkac
     return null;
   }
   document.addEventListener('contextmenu', function(e){
-    var t = e.target;
+    var t = e.composedPath()[0];
     var info = null;
     for (var i=0; i<8 && t; i++) {
       info = mediaFrom(t);
       if (info) break;
       t = t.parentElement;
     }
+    if (!info || info.kind==='link') {
+      for (var el of document.elementsFromPoint(e.clientX,e.clientY)) {
+        if (el.tagName==='VIDEO') { info=mediaFrom(el); break; }
+      }
+    }
+    window.__ceprkacVideo = info && info.kind==='video' ? info.element : null;
     var sel = curSel();
     // Fall back to the last snapshot if the SPA already cleared the live selection.
     if (!sel || !sel.trim()) sel = window.__ceprkacLastSel || '';
     window.__ceprkacLastCtx = {
+      time: Date.now(),
       kind: info ? info.kind : 'page',
       src: info && info.src ? info.src : '',
       href: info && info.href ? info.href : '',
@@ -139,6 +198,8 @@ namespace Ceprkac
             catch { }
 
             var menuItems = e.MenuItems;
+            try { RemoveEmptyMenus(menuItems); }
+            catch (Exception ex) { Logger.Error("CTXMENU", "clean submenus", ex); }
             ReplaceNativeSaveAs(menuItems, "saveImageAs", core, sourceUri);
             ReplaceNativeSaveAs(menuItems, "saveVideoAs", core, sourceUri);
             ReplaceNativeSaveAs(menuItems, "saveAudioAs", core, sourceUri);
@@ -146,7 +207,7 @@ namespace Ceprkac
 
             if (deferral == null)
             {
-                AddSearchMenuItems(menuItems, kind, selectionText, sourceUri, linkUri);
+                AddSearchMenuItems(menuItems, kind, selectionText, sourceUri, linkUri, SafeSource(core));
                 AddPasswordMenuItems(menuItems, core);
                 return;
             }
@@ -168,7 +229,7 @@ namespace Ceprkac
                 try
                 {
                     var raw = await core.ExecuteScriptAsync(
-                        "window.__ceprkacLastCtx ? JSON.stringify(window.__ceprkacLastCtx) : 'null'");
+                        "window.__ceprkacLastCtx && Date.now()-window.__ceprkacLastCtx.time < 2000 ? JSON.stringify(window.__ceprkacLastCtx) : 'null'");
                     // ExecuteScript returns a JSON-encoded string value.
                     string? json = null;
                     try { json = JsonSerializer.Deserialize<string>(raw); } catch { json = raw?.Trim('"'); }
@@ -188,15 +249,17 @@ namespace Ceprkac
                         if (string.IsNullOrWhiteSpace(linkUri) && !string.IsNullOrWhiteSpace(jsHref))
                             linkUri = jsHref;
 
-                        if (string.Equals(jsKind, "image", StringComparison.OrdinalIgnoreCase))
+                        if (jsKind == "video" && kind != CoreWebView2ContextMenuTargetKind.Image)
+                            AddFrameSearch(items, core);
+                        if (kind == CoreWebView2ContextMenuTargetKind.Page && jsKind == "image")
                             kind = CoreWebView2ContextMenuTargetKind.Image;
-                        else if (string.Equals(jsKind, "video", StringComparison.OrdinalIgnoreCase))
+                        else if (kind == CoreWebView2ContextMenuTargetKind.Page && jsKind == "video")
                             kind = CoreWebView2ContextMenuTargetKind.Video;
                     }
                 }
                 catch { }
 
-                AddSearchMenuItems(items, kind, selectionText, sourceUri, linkUri);
+                AddSearchMenuItems(items, kind, selectionText, sourceUri, linkUri, SafeSource(core));
                 AddPasswordMenuItems(items, core);
             }
             finally
@@ -205,13 +268,49 @@ namespace Ceprkac
             }
         }
 
+        private void AddFrameSearch(IList<CoreWebView2ContextMenuItem> items, CoreWebView2 core)
+        {
+            var command = sharedEnvironment!.CreateContextMenuItem("Copy video frame and open Google Lens",
+                null, CoreWebView2ContextMenuItemKind.Command);
+            command.CustomItemSelected += (_, _) => BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    var raw = await core.ExecuteScriptAsync(@"(() => {
+                      const v = window.__ceprkacVideo;
+                      if (!v || !v.videoWidth || !v.videoHeight) return null;
+                      const c = document.createElement('canvas');
+                      const scale = Math.min(1,1600/Math.max(v.videoWidth,v.videoHeight));
+                      c.width = Math.round(v.videoWidth*scale);
+                      c.height = Math.round(v.videoHeight*scale);
+                      c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+                      return c.toDataURL('image/jpeg',0.93).split(',')[1];
+                    })()");
+                    var data = JsonSerializer.Deserialize<string>(raw);
+                    if (string.IsNullOrEmpty(data)) throw new InvalidOperationException();
+                    using var stream = new MemoryStream(Convert.FromBase64String(data));
+                    using var frame = new Bitmap(stream);
+                    Clipboard.SetImage(frame);
+                    AddNewTab("https://lens.google.com/", focusOmnibox: false);
+                    statusLabel.Text = "Frame copied. Press Ctrl+V in Google Lens to search.";
+                }
+                catch
+                {
+                    MessageBox.Show(this, "Couldn't copy this frame. Pause the video and try again. Some sites block frame capture.",
+                        "Video search");
+                }
+            }));
+            items.Insert(0, command);
+        }
+
         // Adds "Search {engine} for ..." / Google Lens entries based on what was right-clicked.
         private void AddSearchMenuItems(
             IList<CoreWebView2ContextMenuItem> items,
             CoreWebView2ContextMenuTargetKind kind,
             string selectionText,
             string sourceUri,
-            string linkUri)
+            string linkUri,
+            string pageUri)
         {
             if (sharedEnvironment == null) return;
             var engine = CurrentSearchEngineName();
@@ -265,14 +364,13 @@ namespace Ceprkac
             bool isImage = kind == CoreWebView2ContextMenuTargetKind.Image
                            || LooksLikeImageUrl(sourceUri) || LooksLikeImageUrl(linkUri)
                            || LooksLikeImageHost(sourceUri) || LooksLikeImageHost(linkUri);
-            if (kind == CoreWebView2ContextMenuTargetKind.Image && !string.IsNullOrWhiteSpace(sourceUri))
-                isImage = true;
-
             bool isVideo = kind == CoreWebView2ContextMenuTargetKind.Video
                            || kind == CoreWebView2ContextMenuTargetKind.Audio
                            || LooksLikeVideoUrl(sourceUri) || LooksLikeVideoUrl(linkUri);
 
-            if (isImage && !string.IsNullOrWhiteSpace(mediaUri))
+            bool webMedia = Uri.TryCreate(mediaUri, UriKind.Absolute, out var media)
+                && (media.Scheme == "https" || media.Scheme == "http");
+            if (isImage && webMedia && (!isVideo || kind == CoreWebView2ContextMenuTargetKind.Image))
             {
                 // Always offer Lens for images (independent of default search engine).
                 AddItem("Search image with Google Lens", "https://lens.google.com/uploadbyurl?url=" + Uri.EscapeDataString(mediaUri));
@@ -281,18 +379,28 @@ namespace Ceprkac
                 AddItem("Open image in new tab", mediaUri);
                 AddCopy("Copy image address", mediaUri);
             }
-            else if (isVideo && !string.IsNullOrWhiteSpace(mediaUri))
+            else if (isVideo && webMedia)
             {
-                AddItem($"Search {engine} for this video", BuildVideoSearchUrl(mediaUri));
+                AddItem($"Search {engine} for media URL", BuildVideoSearchUrl(mediaUri));
                 AddItem("Open media in new tab", mediaUri);
                 AddCopy("Copy media address", mediaUri);
             }
-            else if (!string.IsNullOrWhiteSpace(linkUri) && sel.Length == 0)
+            bool alreadyOffered = webMedia && (isImage || isVideo) && linkUri == mediaUri;
+            if (!alreadyOffered && Uri.TryCreate(linkUri, UriKind.Absolute, out var link)
+                && (link.Scheme == "https" || link.Scheme == "http"))
             {
                 AddItem("Open link in new tab", linkUri);
                 AddCopy("Copy link address", linkUri);
             }
 
+            if (kind == CoreWebView2ContextMenuTargetKind.Page && sel.Length == 0 &&
+                string.IsNullOrEmpty(linkUri) && string.IsNullOrEmpty(sourceUri) &&
+                Uri.TryCreate(pageUri, UriKind.Absolute, out var page) &&
+                (page.Scheme == "https" || page.Scheme == "http"))
+            {
+                AddCopy("Copy page address", pageUri);
+                AddItem("Open page in new tab", pageUri);
+            }
             if (toAdd.Count == 0) return;
 
             int idx = 0;

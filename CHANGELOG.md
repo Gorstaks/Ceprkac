@@ -1,4 +1,10 @@
 # Changelog
+## 1.0.9
+Installer: `Ceprkac-1.0.9-Setup.exe`
+- Added Paste and go to the address bar and page address shortcuts to the right-click menu.
+- Removed empty submenus and improved image and video detection.
+- Copy a video frame and open Google Lens, then paste the frame to search for matches. Some sites block capture.
+
 ## 1.0.8
 Installer: `Ceprkac-1.0.8-Setup.exe`
 - The saved-login picker now lists every saved account for the site in a scrollable list (scrollbar and mouse wheel) instead of only the first few.

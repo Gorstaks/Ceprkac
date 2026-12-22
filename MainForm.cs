@@ -238,6 +238,7 @@ namespace Ceprkac
             // EDIT HWND and eats the first character (especially when SelectAll is on and
             // Text.Length is already > 0 from the current URL). Mark editing on input, and
             // enable Suggest only after the character has landed (TextChanged + BeginInvoke).
+            addressBox.ContextMenuStrip = CreateAddressMenu();
             addressBox.KeyPress += (_, e) =>
             {
                 if (char.IsControl(e.KeyChar)) return;
@@ -526,7 +527,7 @@ namespace Ceprkac
                 RefreshAddressSuggest();
                 // Log suggest list contents for debugging
                 try {
-                    var suspicious = addressSuggest.Cast<string>().Where(s => s.Contains("blank", StringComparison.OrdinalIgnoreCase)).ToList();
+                    var suspicious = addressSuggest.Cast<string>().Where(s => s.IndexOf("blank", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
                     if (suspicious.Any())
                         File.AppendAllText(Path.Combine(appDataFolder, "addrbar.log"), $"[STARTUP] Suspicious suggest entries: {string.Join(", ", suspicious)}\n");
                 } catch { }
