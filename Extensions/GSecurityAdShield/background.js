@@ -148,7 +148,7 @@ async function ensureRules() {
  */
 function scriptAllowlistRules() {
   if (!SCRIPT_ALLOWLIST_ENABLED) return [];
-  return [
+  const rules = [
     {
       id: 300000,
       priority: 1,
@@ -159,6 +159,9 @@ function scriptAllowlistRules() {
         excludedRequestDomains: [...new Set(SCRIPT_ALLOWLIST)],
       },
     },
+  ];
+  /* An empty requestDomains list is rejected by declarativeNetRequest */
+  if (SCRIPT_ALLOWLIST_OVERRIDE.length > 0) rules.push(
     {
       /* Beats the priority-1 whole-host blocks in rules.json for these hosts */
       id: 300001,
@@ -169,8 +172,8 @@ function scriptAllowlistRules() {
         domainType: "thirdParty",
         requestDomains: SCRIPT_ALLOWLIST_OVERRIDE,
       },
-    },
-  ];
+    });
+  return rules;
 }
 
 /**
