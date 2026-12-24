@@ -1,4 +1,7 @@
 # Changelog
+## 1.1.2
+Installer: `Ceprkac-1.1.2-Setup.exe`
+- Apply process mitigations at startup: legacy extension points (AppInit-style DLL injection) are disabled and System32 images are preferred, so search-order hijack plants never map. Complements InjectedModuleCleaner, which unloads foreign modules after they load.
 ## 1.1.1
 Installer: `Ceprkac-1.1.1-Setup.exe`
 - Removed the unused ISDCAC and uBlock0 extension sources from the installer. GSecurity Ad Shield remains the only bundled extension.

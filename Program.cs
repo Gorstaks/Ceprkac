@@ -34,6 +34,9 @@ namespace Ceprkac
         [STAThread]
         private static void Main(string[] args)
         {
+            // Block AppInit-style and search-order injection before anything loads.
+            SelfMitigations.Apply();
+
             // Ensure PerMonitorV2 even if manifest isn't applied (e.g. debugger attach)
             try { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } catch { }
 
