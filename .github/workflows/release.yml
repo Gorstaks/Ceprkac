@@ -77,6 +77,9 @@ jobs:
         run: |
           $files = @(Get-ChildItem "releases\${{ steps.ver.outputs.version }}\*.exe" -File | ForEach-Object FullName)
           if ($files.Count -eq 0) { throw 'No release files produced' }
+          $sumsPath = Join-Path (Get-Location) 'SHA256SUMS.txt'
+          [IO.File]::WriteAllLines($sumsPath, ($files | ForEach-Object { ((Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLower()) + '  ' + (Split-Path $_ -Leaf) }))
+          $files += $sumsPath
           $tag = "v${{ steps.ver.outputs.version }}"
           if ('${{ steps.exists.outputs.publish }}' -eq 'replace') {
             gh release upload $tag @files --clobber
