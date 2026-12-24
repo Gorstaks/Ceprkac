@@ -1,4 +1,7 @@
 # Changelog
+## 1.1.1
+Installer: `Ceprkac-1.1.1-Setup.exe`
+- Removed the unused ISDCAC and uBlock0 extension sources from the installer. GSecurity Ad Shield remains the only bundled extension.
 ## 1.1.0
 Installer: `Ceprkac-1.1.0-Setup.exe`
 - Bundled GSecurity Ad Shield 2.0.0. Third-party scripts are allowed only from a vetted host list generated from the third-party-web dataset. Hosts where anyone can publish JavaScript (jsdelivr, unpkg, esm.sh, GitHub raw/pages, cloud storage buckets, generic customer CDNs, Discord attachments) are no longer allowed. A site's own scripts are never blocked.
