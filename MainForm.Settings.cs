@@ -99,25 +99,21 @@ namespace Ceprkac
             var deferral = e.GetDeferral();
             try
             {
-                string uri = rawUri;
-                string scheme;
-                string host;
-                try
+                string uri = rawUri.Trim();
+                string origin = SafeOrigin(e);
+
+                // The policy runs before any remembered choice, so "remember" can never unlock a blocked target.
+                if (!ExternalLaunchPolicy.IsAllowed(uri, out string scheme, out string reason))
                 {
-                    var u = new System.Uri(uri);
-                    scheme = u.Scheme;
-                    host = string.IsNullOrEmpty(u.Host) ? scheme : u.Host;
-                }
-                catch
-                {
-                    int idx = uri.IndexOf(':');
-                    scheme = idx > 0 ? uri.Substring(0, idx) : uri;
-                    host = scheme;
+                    e.Cancel = true;
+                    Logger.Log("EXTERNAL", $"Refused external launch ({reason}): uri='{uri}', origin='{origin}'");
+                    try { statusLabel.Text = "Blocked an unsafe external link."; } catch { }
+                    return;
                 }
 
-                string key = scheme + "|" + host;
+                string key = ExternalChoiceKey(scheme, uri, origin);
 
-                // Honor a remembered choice for this scheme+host for the session.
+                // Honor a remembered choice for this site + scheme + target host for the session.
                 if (_externalSchemeChoices.TryGetValue(key, out bool remembered))
                 {
                     e.Cancel = !remembered;
@@ -125,7 +121,7 @@ namespace Ceprkac
                     return;
                 }
 
-                var (allow, remember) = ExternalAppPrompt.Ask(this, scheme, e.InitiatingOrigin ?? "");
+                var (allow, remember) = ExternalAppPrompt.Ask(this, scheme, origin, ExternalLaunchPolicy.ForDisplay(uri));
                 e.Cancel = !allow;
                 if (remember) _externalSchemeChoices[key] = allow;
                 Logger.Log("EXTERNAL", $"Prompted for {key}: user chose {(allow ? "OPEN" : "CANCEL")}{(remember ? " (remembered)" : "")}.");
@@ -147,6 +143,20 @@ namespace Ceprkac
             try { return e.InitiatingOrigin ?? ""; } catch { return ""; }
         }
 
+        // Remembered choices are scoped to the requesting site as well as the scheme and target host,
+        // so allowing discord:// on one site does not let every other site launch it silently.
+        private static string ExternalChoiceKey(string scheme, string uri, string origin)
+        {
+            string host = scheme;
+            try
+            {
+                var u = new System.Uri(uri);
+                if (!string.IsNullOrEmpty(u.Host)) host = u.Host;
+            }
+            catch { }
+            return (origin ?? "") + "|" + scheme + "|" + host;
+        }
+
         // Handles an external-scheme launch that our injected ExternalSchemeJs caught in the page
         // (a discord:// iframe/anchor/window.open that WebView2's own event never surfaced). Shows
         // the same Open/Cancel prompt, honors a remembered per-site choice, and launches via the
@@ -156,22 +166,17 @@ namespace Ceprkac
             Logger.Log("EXTERNAL", $"Page requested external launch (script-intercepted): uri='{uri}', origin='{initiatingOrigin}'");
             try
             {
-                string scheme;
-                string host;
-                try
+                // Any page can post this message, so the URL is untrusted here. The policy runs first and
+                // a remembered choice cannot bypass it.
+                uri = (uri ?? "").Trim();
+                if (!ExternalLaunchPolicy.IsAllowed(uri, out string scheme, out string reason))
                 {
-                    var u = new System.Uri(uri);
-                    scheme = u.Scheme;
-                    host = string.IsNullOrEmpty(u.Host) ? scheme : u.Host;
-                }
-                catch
-                {
-                    int idx = uri.IndexOf(':');
-                    scheme = idx > 0 ? uri.Substring(0, idx) : uri;
-                    host = scheme;
+                    Logger.Log("EXTERNAL", $"Refused external launch ({reason}): uri='{uri}', origin='{initiatingOrigin}'");
+                    try { statusLabel.Text = "Blocked an unsafe external link."; } catch { }
+                    return;
                 }
 
-                string key = scheme + "|" + host;
+                string key = ExternalChoiceKey(scheme, uri, initiatingOrigin);
 
                 bool allow;
                 if (_externalSchemeChoices.TryGetValue(key, out bool remembered))
@@ -181,7 +186,7 @@ namespace Ceprkac
                 }
                 else
                 {
-                    var (a, remember) = ExternalAppPrompt.Ask(this, scheme, initiatingOrigin);
+                    var (a, remember) = ExternalAppPrompt.Ask(this, scheme, initiatingOrigin, ExternalLaunchPolicy.ForDisplay(uri));
                     allow = a;
                     if (remember) _externalSchemeChoices[key] = allow;
                     Logger.Log("EXTERNAL", $"Prompted for {key}: user chose {(allow ? "OPEN" : "CANCEL")}{(remember ? " (remembered)" : "")}.");

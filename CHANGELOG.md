@@ -1,4 +1,9 @@
 # Changelog
+## 1.1.3
+Installer: `Ceprkac-1.1.3-Setup.exe`
+- External app launches are now checked in the browser itself, not only by the page script. Any page could post an "external-launch" message straight to the host, which then handed the URL to the Windows shell. Local files and paths, and schemes such as file:, ms-msdt:, search-ms:, ms-officecmd:, ms-word:, rdp: and http(s): are never launched, and a remembered choice can no longer skip this check.
+- The "Open external app" prompt shows the full link being opened. Enter now cancels, so opening an app takes a click on Open.
+- Remembered choices are scoped to the requesting site, so allowing an app on one site does not let other sites open it without asking.
 ## 1.1.2
 Installer: `Ceprkac-1.1.2-Setup.exe`
 - Apply process mitigations at startup: legacy extension points (AppInit-style DLL injection) are disabled and System32 images are preferred, so search-order hijack plants never map. Complements InjectedModuleCleaner, which unloads foreign modules after they load.

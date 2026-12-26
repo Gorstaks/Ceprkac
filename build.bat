@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-set "VERSION=1.1.2"
+set "VERSION=1.1.3"
 
 echo Building Ceprkac v%VERSION%...
 echo.

@@ -137,7 +137,7 @@ namespace Ceprkac
     /// </summary>
     internal static class ExternalAppPrompt
     {
-        public static (bool allow, bool remember) Ask(IWin32Window owner, string scheme, string origin)
+        public static (bool allow, bool remember) Ask(IWin32Window owner, string scheme, string origin, string target)
         {
             string appName = string.IsNullOrWhiteSpace(scheme)
                 ? "an application"
@@ -152,7 +152,7 @@ namespace Ceprkac
                 StartPosition = FormStartPosition.CenterParent,
                 MaximizeBox = false,
                 MinimizeBox = false,
-                ClientSize = new Size(420, 168),
+                ClientSize = new Size(480, 232),
                 ShowInTaskbar = false,
             };
 
@@ -163,8 +163,23 @@ namespace Ceprkac
                 ForeColor = Theme.ForeLight,
                 AutoSize = false,
                 Location = new Point(16, 14),
-                Size = new Size(388, 66),
+                Size = new Size(448, 52),
                 TextAlign = ContentAlignment.TopLeft,
+            };
+
+            // The full link the app will receive, so the user can see what is actually being opened.
+            var targetBox = new TextBox
+            {
+                Text = target ?? "",
+                ReadOnly = true,
+                Multiline = true,
+                WordWrap = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Theme.InactiveTab,
+                ForeColor = Theme.ForeLight,
+                Location = new Point(16, 70),
+                Size = new Size(448, 66),
+                TabStop = false,
             };
 
             var remember = new CheckBox
@@ -172,7 +187,7 @@ namespace Ceprkac
                 Text = "Remember my choice for this site",
                 ForeColor = Theme.ForeLight,
                 AutoSize = true,
-                Location = new Point(16, 84),
+                Location = new Point(16, 146),
             };
 
             var buttons = new FlowLayoutPanel
@@ -189,10 +204,13 @@ namespace Ceprkac
             buttons.Controls.Add(cancel);
 
             form.Controls.Add(message);
+            form.Controls.Add(targetBox);
             form.Controls.Add(remember);
             form.Controls.Add(buttons);
-            form.AcceptButton = open;
+            // Enter cancels: opening an app must be a deliberate click on Open.
+            form.AcceptButton = cancel;
             form.CancelButton = cancel;
+            form.ActiveControl = cancel;
 
             var result = form.ShowDialog(owner);
             return (result == DialogResult.OK, remember.Checked);
