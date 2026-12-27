@@ -1,14 +1,10 @@
-﻿# Ceprkac
+# Ceprkac
 
-A Chrome-inspired tabbed browser for **Windows x64**, built with C# WinForms and **WebView2**. Same UI and features as [GBrowser](https://github.com/Gorstaks/GBrowser), with Edge codecs so **H.264 / AAC** actually play (Discord embeds, typical HTML5 players).
+Ceprkac is a tabbed browser for 64-bit Windows. It uses Microsoft's WebView2 runtime to display pages and adds its own address bar, bookmarks, downloads and filtering.
 
-[![version](https://img.shields.io/badge/version-1.1.0-blue?style=flat-square)](CHANGELOG.md)
-[![.NET](https://img.shields.io/badge/.NET-Framework%204.8-512BD4?style=flat-square)](#requirements)
-[![engine](https://img.shields.io/badge/engine-WebView2%20(Chromium)-orange?style=flat-square)](#requirements)
+If a video fails in another browser, Ceprkac may handle it differently. Playback still depends on the installed runtime, available codecs, the site and any content restrictions. Filtering can also break sign-in or embedded media.
 
-**Download:** [Ceprkac 1.1.0 Setup](https://github.com/Gorstaks/Ceprkac/releases/latest) - **History:** [CHANGELOG](CHANGELOG.md)
-
----
+[Requirements](#requirements) · [Extensions](#extensions) · [Stored data](#data)
 
 ## Features
 
