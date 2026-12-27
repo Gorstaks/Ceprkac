@@ -6,6 +6,18 @@ If a video fails in another browser, Ceprkac may handle it differently. Playback
 
 [Requirements](#requirements) · [Extensions](#extensions) · [Stored data](#data)
 
+## Install
+
+Download the latest version from [GitHub Releases](https://github.com/Gorstaks/Ceprkac/releases/latest), or install it with a package manager.
+
+```powershell
+# Scoop
+scoop bucket add gorstaks https://github.com/Gorstaks/scoop-bucket
+scoop install gorstaks/ceprkac
+```
+
+Update with `scoop update gorstaks/ceprkac`.
+
 ## Features
 
 - Chrome-like tabs, dark UI, nested bookmarks, history, zoom
