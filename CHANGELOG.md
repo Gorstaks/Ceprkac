@@ -1,4 +1,8 @@
 # Changelog
+## 1.1.5
+Installer: `Ceprkac-1.1.5-Setup.exe`
+- The installer closes a running Ceprkac and its web engine processes before upgrading. Previously a leftover process could make every tab fail with "Failed to create tab" after an update.
+- Web engine startup and tab errors are written to Ceprkac-crash.log in the temp folder with their error code, and the "profile in use" error explains how to fix it.
 ## 1.1.4
 Installer: `Ceprkac-1.1.4-Setup.exe`
 - Card security codes (CVC) are no longer stored, exported or filled. Codes saved by earlier versions are deleted from disk the first time the wallet loads.
@@ -12,8 +16,6 @@ Installer: `Ceprkac-1.1.4-Setup.exe`
 - Background tabs unused for 15 minutes are put to sleep and wake when selected. Tabs playing audio are left alone.
 - Diagnostic logging is off by default (Menu -> Diagnostic Logging). When on, query strings, fragments and credentials in URLs are removed, and logs older than 7 days are deleted. **Delete Diagnostic Logs** removes them immediately.
 - Microsoft Defender SmartScreen is no longer disabled, and the web engine's own autofill and password saving are off.
-- The installer closes a running Ceprkac and its web engine processes before upgrading. Previously a leftover process could make every tab fail with "Failed to create tab" after an update.
-- Web engine startup and tab errors are written to Ceprkac-crash.log in the temp folder with their error code, and the "profile in use" error explains how to fix it.
 - Unit tests for credential origin matching, wallet storage, backup encryption and log redaction run before every release.
 ## 1.1.3
 Installer: `Ceprkac-1.1.3-Setup.exe`
