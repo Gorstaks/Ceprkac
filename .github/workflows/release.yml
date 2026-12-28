@@ -29,6 +29,11 @@ jobs:
           node-version: '24'
       - name: Test credential field detection
         run: node --test tests/autofill-fields.test.cjs tests/autofill-selection.test.cjs
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run unit tests
+        run: dotnet test Ceprkac.Tests/Ceprkac.Tests.csproj -c Release
       - name: Read version
         id: ver
         shell: pwsh

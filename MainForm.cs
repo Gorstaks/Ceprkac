@@ -160,6 +160,7 @@ namespace Ceprkac
             catch { }
 
             appDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Ceprkac");
+            appDataFolder = Program.ProfileRoot(appDataFolder);
             Logger.Init(appDataFolder);
             bookmarksFile = Path.Combine(appDataFolder, "bookmarks.txt");
             historyFile = Path.Combine(appDataFolder, "history.txt");
@@ -319,7 +320,6 @@ namespace Ceprkac
                 addressUserEditing = false;
                 addressBox.AutoCompleteMode = AutoCompleteMode.None;
                 var navText = addressBox.Text;
-                try { File.AppendAllText(Path.Combine(appDataFolder, "addrbar.log"), $"[{DateTime.Now:HH:mm:ss.fff}] ENTER pressed, addressBox.Text=\"{navText}\"\n"); } catch { }
                 NavigateCurrentTab(navText);
                 var t = ActiveTab;
                 if (t != null) t.FocusOmnibox = false;
@@ -442,6 +442,7 @@ namespace Ceprkac
             Controls.Add(statusStrip);
 
             KeyPreview = true;
+            InstallTools();
             KeyDown += MainForm_KeyDown;
             Application.AddMessageFilter(this);
             Load += (_, _) => InitializeAsync();
@@ -450,6 +451,7 @@ namespace Ceprkac
                 Application.RemoveMessageFilter(this);
                 SaveWindowState();
                 moduleCleaner?.Stop();
+                FinishSession();
             };
         }
 
@@ -525,14 +527,6 @@ namespace Ceprkac
                 LoadWindowState();
                 RefreshBookmarksBar();
                 RefreshAddressSuggest();
-                // Log suggest list contents for debugging
-                try {
-                    var suspicious = addressSuggest.Cast<string>().Where(s => s.IndexOf("blank", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-                    if (suspicious.Any())
-                        File.AppendAllText(Path.Combine(appDataFolder, "addrbar.log"), $"[STARTUP] Suspicious suggest entries: {string.Join(", ", suspicious)}\n");
-                } catch { }
-
-
                 var userDataFolder = Path.Combine(appDataFolder, "WebView2UserData");
                 Directory.CreateDirectory(userDataFolder);
 
@@ -543,7 +537,7 @@ namespace Ceprkac
                 try
                 {
                     var envOpts = new CoreWebView2EnvironmentOptions(
-                        "--no-first-run --disable-background-networking --disable-features=msSmartScreenProtection");
+                        "--no-first-run --disable-background-networking");
                     // Required for loading the bundled GSecurity Ad Shield extension.
                     envOpts.AreBrowserExtensionsEnabled = true;
                     sharedEnvironment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
@@ -559,6 +553,7 @@ namespace Ceprkac
                     }
                     throw new Exception(createEx.Message, createEx);
                 }
+                OfferRecovery();
                 if (pendingExternalUrls.Count > 0)
                 {
                     var urls = pendingExternalUrls.ToArray();
@@ -901,15 +896,6 @@ namespace Ceprkac
                 || (DateTime.Now - _lastAddressFocusChange).TotalMilliseconds < 400))
                 return;
             if (addressBox.Text == url) return;
-            // Lightweight persistent log - caller name only, no stack trace.
-            try
-            {
-                var caller = new System.Diagnostics.StackFrame(1, false).GetMethod()?.Name ?? "?";
-                File.AppendAllText(
-                    Path.Combine(appDataFolder, "addrbar.log"),
-                    $"[{DateTime.Now:HH:mm:ss.fff}] \"{url}\" <- {caller}\n");
-            }
-            catch { }
             addressBox.AutoCompleteMode = AutoCompleteMode.None;
             addressBox.Text = url;
             addressBox.SelectionStart = addressBox.Text.Length;
@@ -1078,7 +1064,7 @@ namespace Ceprkac
 
             try
             {
-                await webView.EnsureCoreWebView2Async(sharedEnvironment);
+                await InitializeView(webView, sharedEnvironment!);
                 var core = webView.CoreWebView2;
                 if (core != null)
                     await EnsureExtensionsAsync(core);
@@ -1087,8 +1073,8 @@ namespace Ceprkac
                     // Use WebView2's native autofill, password save, accelerator keys
                     // and status bar - explicit so the intent is clear and --disable-sync
                     // removal doesn't silently change behaviour.
-                    core.Settings.IsGeneralAutofillEnabled = true;
-                    core.Settings.IsPasswordAutosaveEnabled = true;
+                    core.Settings.IsGeneralAutofillEnabled = false;
+                    core.Settings.IsPasswordAutosaveEnabled = false;
                     core.Settings.AreBrowserAcceleratorKeysEnabled = true;
                     core.Settings.IsStatusBarEnabled = true;
                     core.NavigationStarting += (_, navA) => { Logger.Log("NAV", $"Navigating: {navA.Uri}"); tab.IsLoading = true; tab.LoadProgress = 10; if (ActiveTab == tab) statusLabel.Text = "Loading..."; tabStrip.Invalidate(); };
@@ -1104,7 +1090,7 @@ namespace Ceprkac
                                 statusLabel.Text = "Page failed to load (" + e.WebErrorStatus + ")";
                             return;
                         }
-                        TryAutoFillWallet(tab);
+                        SnapshotTabs();
                     };
                     core.DocumentTitleChanged += (_, _) => { tab.Title = core.DocumentTitle ?? "New Tab"; if (ActiveTab == tab) Text = tab.Title + " - Ceprkac"; tabStrip.Invalidate(); };
                     WireAddressAndAutofillEvents(tab, core);
@@ -1189,6 +1175,7 @@ namespace Ceprkac
             }
             tabStrip.SelectedIndex = index;
             var tab = tabStrip.Tabs[index];
+            Wake(tab);
             tab.WebView.Visible = true;
             tab.WebView.BringToFront();
             try { tab.WebView.ZoomFactor = tab.ZoomFactor; } catch { }
@@ -1231,7 +1218,7 @@ namespace Ceprkac
                 var popupUserData = Path.Combine(appDataFolder, "WebView2OAuthData");
                 Directory.CreateDirectory(popupUserData);
                 var popupEnv = await CoreWebView2Environment.CreateAsync(null, popupUserData);
-                await popupWebView.EnsureCoreWebView2Async(popupEnv);
+                await InitializeView(popupWebView, popupEnv);
                 var popupCore = popupWebView.CoreWebView2;
                 if (popupCore == null) { popup.Dispose(); return; }
                 Logger.Log("POPUP", $"OAuth/sign-in popup opened for {url} (parent {parentTab.Url}).");
@@ -1243,8 +1230,8 @@ namespace Ceprkac
                 // capture script lets Lens/target detection work there too.
                 try
                 {
-                    popupCore.Settings.IsGeneralAutofillEnabled = true;
-                    popupCore.Settings.IsPasswordAutosaveEnabled = true;
+                    popupCore.Settings.IsGeneralAutofillEnabled = false;
+                    popupCore.Settings.IsPasswordAutosaveEnabled = false;
                     popupCore.ContextMenuRequested += Core_ContextMenuRequested;
                     _ = popupCore.AddScriptToExecuteOnDocumentCreatedAsync(ContextCaptureJs);
                     _ = popupCore.AddScriptToExecuteOnDocumentCreatedAsync(ExternalSchemeBridgeJs);
@@ -1313,6 +1300,8 @@ namespace Ceprkac
             webViewPanel.Controls.Remove(tab.WebView);
             tab.WebView.Dispose();
             tabStrip.Tabs.RemoveAt(index);
+            ForgetTab(tab);
+            SnapshotTabs();
             SwitchToTab(Math.Min(index, tabStrip.Tabs.Count - 1));
         }
 
@@ -1326,14 +1315,14 @@ namespace Ceprkac
             webViewPanel.Controls.Add(webView);
             webView.BringToFront();
             _ = webView.Handle;
-            await webView.EnsureCoreWebView2Async(sharedEnvironment);
+            await InitializeView(webView, sharedEnvironment!);
             var core = webView.CoreWebView2;
             if (core != null)
                 await EnsureExtensionsAsync(core);
             if (core != null)
             {
-                core.Settings.IsGeneralAutofillEnabled = true;
-                core.Settings.IsPasswordAutosaveEnabled = true;
+                core.Settings.IsGeneralAutofillEnabled = false;
+                core.Settings.IsPasswordAutosaveEnabled = false;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = true;
                 core.Settings.IsStatusBarEnabled = true;
                 core.NavigationStarting += (_, _) => { tab.IsLoading = true; tabStrip.Invalidate(); };
@@ -1344,7 +1333,7 @@ namespace Ceprkac
                     tabStrip.Invalidate();
                     if (e.IsSuccess)
                     {
-                        TryAutoFillWallet(tab);
+                        SnapshotTabs();
                     }
                 };
                 core.DocumentTitleChanged += (_, _) => { tab.Title = core.DocumentTitle ?? "New Tab"; if (ActiveTab == tab) Text = tab.Title + " - Ceprkac"; tabStrip.Invalidate(); };
@@ -1362,6 +1351,7 @@ namespace Ceprkac
 
         private void WireSharedCoreEvents(BrowserTab tab, CoreWebView2 core)
         {
+            MonitorTab(tab, core);
             core.DownloadStarting += Core_DownloadStarting;
             core.ContextMenuRequested += Core_ContextMenuRequested;
             core.PermissionRequested += Core_PermissionRequested;
@@ -1394,20 +1384,6 @@ namespace Ceprkac
                 // Always reflect the page the user is viewing - not the referrer / prior URL.
                 // Skip only while the user is mid-edit in the omnibox.
                 SyncAddressBarFromTab(tab);
-                // SPA / client-side route changes (e.g. Google's identifier -> password
-                // step) often do NOT raise NavigationCompleted. Retry autofill here too -
-                // BUT only once per distinct URL. Autofill dispatches input/change events
-                // when it fills a field; on some SPAs that pushes a new history entry,
-                // which re-raises SourceChanged. Without this guard that formed a
-                // self-feeding loop that fired autofill (and SetAddressText) continuously,
-                // flickering the address bar many times a second. Re-triggering only when
-                // the URL actually changed since the last SourceChanged-driven attempt
-                // keeps the identifier -> password step working without the loop.
-                if (!string.Equals(tab.LastSourceAutoFillUrl, tab.Url, StringComparison.OrdinalIgnoreCase))
-                {
-                    tab.LastSourceAutoFillUrl = tab.Url;
-                    TryAutoFillWallet(tab);
-                }
             };
             core.HistoryChanged += (_, _) =>
             {

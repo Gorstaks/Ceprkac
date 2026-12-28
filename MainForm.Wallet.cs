@@ -29,8 +29,9 @@ namespace Ceprkac
                 {
                     var decrypted = ProtectedData.Unprotect(File.ReadAllBytes(walletFile), null, DataProtectionScope.CurrentUser);
                     var json = Encoding.UTF8.GetString(decrypted);
+                    StripLegacyCodes(walletFile, json);
                     savedProfiles.Clear();
-                    foreach (var p in ParseWalletJson(json)) savedProfiles.Add(p);
+                    foreach (var p in WalletCodec.ParseWallet(json)) savedProfiles.Add(p);
                     Logger.Log("WALLET", $"Loaded {savedProfiles.Count} wallet profile(s).");
                     return;
                 }
@@ -70,7 +71,7 @@ namespace Ceprkac
         {
             try
             {
-                var json = SerializeWallet(savedProfiles);
+                var json = WalletCodec.SerializeWallet(savedProfiles);
                 var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(json), null, DataProtectionScope.CurrentUser);
                 File.WriteAllBytes(walletFile, encrypted);
                 Logger.Log("WALLET", $"Saved {savedProfiles.Count} wallet profile(s) to disk.");
@@ -82,8 +83,9 @@ namespace Ceprkac
         // Combined manager UI
         // 
 
-        private void ManageWallet()
+        private async void ManageWallet()
         {
+            if (!await VerifyOwner()) return;
             using var dlg = new ListManagerDialog<WalletProfile>(
                 "Wallet - Addresses & Payment",
                 savedProfiles,
@@ -116,7 +118,6 @@ namespace Ceprkac
             var ccNum = form.AddField("Card number (optional)", profile.Card.Number);
             var ccMonth = form.AddField("Expiry month (MM)", profile.Card.ExpMonth);
             var ccYear = form.AddField("Expiry year (YYYY)", profile.Card.ExpYear);
-            var ccCvc = form.AddField("CVC", profile.Card.Cvc, isPassword: true);
             form.Build();
             if (form.ShowDialog(this) != DialogResult.OK) return null;
 
@@ -137,7 +138,6 @@ namespace Ceprkac
             profile.Card.Number = new string(ccNum.Text.Where(char.IsDigit).ToArray());
             profile.Card.ExpMonth = ccMonth.Text.Trim();
             profile.Card.ExpYear = ccYear.Text.Trim();
-            profile.Card.Cvc = ccCvc.Text.Trim();
 
             if (!profile.HasAddress && !profile.HasCard)
             {
@@ -151,139 +151,17 @@ namespace Ceprkac
         // Profile-based checkout autofill (replaces the separate card/address paths)
         // 
 
-        private async void TryAutoFillWallet(BrowserTab tab)
-        {
-            if (savedProfiles.Count == 0)
-            {
-                Logger.Log("WALLET", "Autofill skipped: no saved wallet profiles (add a card via Menu -> Wallet).");
-                return;
-            }
-            if ((DateTime.Now - tab.LastAutoFillFormsAttempt).TotalSeconds < 3) return;
-            tab.LastAutoFillFormsAttempt = DateTime.Now;
-
-            var core = tab.WebView.CoreWebView2;
-            if (core == null) return;
-            string pageUrl = core.Source ?? "";
-            if (string.IsNullOrEmpty(pageUrl)) return;
-
-            string pathLower;
-            try { pathLower = (new Uri(pageUrl).PathAndQuery + " " + pageUrl).ToLowerInvariant(); }
-            catch { pathLower = pageUrl.ToLowerInvariant(); }
-            bool looksLikeCheckout = pathLower.Contains("checkout") || pathLower.Contains("payment") || pathLower.Contains("billing")
-                || pathLower.Contains("shipping") || pathLower.Contains("address") || pathLower.Contains("cart")
-                || pathLower.Contains("order") || pathLower.Contains("pay");
-
-            for (int attempt = 0; attempt < 4; attempt++)
-            {
-                await Task.Delay(700 + attempt * 500);
-                if (tab.WebView.IsDisposed || tab.WebView.CoreWebView2 == null) return;
-                core = tab.WebView.CoreWebView2;
-
-                string detectJs = @"(function(){
-                    var CARD_SEL = 'input[autocomplete=""cc-number""], input[name*=""card"" i][name*=""num"" i], input[id*=""card"" i][id*=""num"" i], input[autocomplete=""cc-csc""], input[name*=""cardnumber"" i], input[id*=""cardnumber"" i]';
-                    var ADDR_SEL = 'input[autocomplete=""street-address""], input[autocomplete=""address-line1""], input[name*=""address"" i], input[id*=""address"" i], input[autocomplete=""postal-code""], input[name*=""zip"" i], input[name*=""postal"" i]';
-                    function has(doc, sel){ try { return !!doc.querySelector(sel); } catch(e){ return false; } }
-                    var card = has(document, CARD_SEL);
-                    var addr = has(document, ADDR_SEL);
-                    // Same-origin iframes (some checkouts nest fields one frame deep).
-                    var frames = document.querySelectorAll('iframe');
-                    var crossOriginPayment = false;
-                    for (var i=0;i<frames.length;i++){
-                        var src = (frames[i].getAttribute('src')||'').toLowerCase();
-                        // Detect known card-field iframe providers we cannot read into.
-                        if (/js\.stripe\.com|checkout\.stripe|paypal\.com|braintree|adyen|checkout\.com|squarecdn|recurly|chargebee/.test(src)) crossOriginPayment = true;
-                        try {
-                            var idoc = frames[i].contentDocument;
-                            if (idoc){ if (has(idoc, CARD_SEL)) card = true; if (has(idoc, ADDR_SEL)) addr = true; }
-                        } catch(e){ /* cross-origin */ }
-                    }
-                    return (card?'card':'') + '|' + (addr?'addr':'') + '|' + (crossOriginPayment?'xpay':'');
-                })()";
-
-                string result;
-                try { result = (await core.ExecuteScriptAsync(detectJs)).Trim('"'); }
-                catch (Exception ex) { Logger.Error("WALLET", "detect fields", ex); continue; }
-
-                bool hasCardFields = result.Contains("card");
-                bool hasAddrFields = result.Contains("addr");
-                bool crossOriginPayment = result.Contains("xpay");
-                if (!hasCardFields && !hasAddrFields)
-                {
-                    if (crossOriginPayment)
-                    {
-                        // Card field lives in a cross-origin iframe (Stripe/PayPal/etc.) that no
-                        // browser extension or autofill can write into for security reasons.
-                        Logger.Log("WALLET", $"Card field is in a cross-origin payment iframe on {pageUrl} - cannot autofill (browser security). Address fields (if any) still fillable.");
-                        if (!hasAddrFields) return;
-                    }
-                    else
-                    {
-                        if (!looksLikeCheckout) return;
-                        continue;
-                    }
-                }
-
-                Logger.Log("WALLET", $"Checkout fields on {pageUrl}: card={hasCardFields}, addr={hasAddrFields}, xpayIframe={crossOriginPayment}, profiles={savedProfiles.Count}.");
-
-                // Only profiles that actually carry the needed data are candidates.
-                var candidates = savedProfiles.Where(p =>
-                    (hasAddrFields && p.HasAddress) || (hasCardFields && p.HasCard)).ToList();
-                if (candidates.Count == 0) return;
-
-                if (candidates.Count == 1)
-                {
-                    await FillProfile(core, candidates[0], hasAddrFields, hasCardFields);
-                    Invoke(() => statusLabel.Text = "Autofilled saved details.");
-                }
-                else
-                {
-                    Invoke(() => ShowWalletPicker(tab, candidates, hasAddrFields, hasCardFields));
-                }
-                return;
-            }
-        }
-
-        private async Task FillProfile(CoreWebView2 core, WalletProfile p, bool fillAddr, bool fillCard)
-        {
-            if (fillAddr && p.HasAddress) await FillAddress(core, p.Address);
-            if (fillCard && p.HasCard) await FillCard(core, p.Card);
-            Logger.Log("WALLET", $"Filled profile '{p.Display}' (addr={fillAddr && p.HasAddress}, card={fillCard && p.HasCard}).");
-        }
-
-        private void ShowWalletPicker(BrowserTab tab, List<WalletProfile> profiles, bool fillAddr, bool fillCard)
-        {
-            var picker = new ContextMenuStrip { BackColor = Theme.ActiveTab, ForeColor = Color.White, ShowImageMargin = false };
-            picker.Items.Add(new ToolStripMenuItem("Choose a profile:") { Enabled = false, ForeColor = Theme.ForeDim });
-            picker.Items.Add(new ToolStripSeparator());
-            foreach (var profile in profiles)
-            {
-                var p = profile;
-                var item = new ToolStripMenuItem(p.Display) { ForeColor = Color.White, BackColor = Theme.ActiveTab };
-                item.Click += async (_, _) =>
-                {
-                    picker.Close();
-                    var core = tab.WebView.CoreWebView2;
-                    if (core != null) { await FillProfile(core, p, fillAddr, fillCard); statusLabel.Text = $"Filled {p.Display}"; }
-                };
-                picker.Items.Add(item);
-            }
-            var pt = webViewPanel.PointToScreen(new Point(webViewPanel.Width / 2 - 100, 10));
-            picker.Show(pt);
-        }
-
-        // 
         // Portable, passphrase-encrypted export / import. DPAPI files can't move between
-        // machines, so the exported bundle uses PBKDF2 (SHA-256) + AES-256-CBC keyed on a
+        // machines, so the exported bundle uses PBKDF2 (SHA-256) + AES-256-CBC with HMAC-SHA256 (see WalletCodec) keyed on a
         // passphrase the user chooses. Restores on any Windows install after a reinstall.
         // The bundle includes wallet profiles AND saved passwords so a single file restores
         // everything the user has to re-enter otherwise.
         // 
 
-        private const string ExportMagic = "CEPRKAC-WALLET-1";
-        private const int Pbkdf2Iterations = 200_000;
 
-        private void ExportAutofillData()
+        private async void ExportAutofillData()
         {
+            if (!await VerifyOwner()) return;
             if (savedProfiles.Count == 0 && savedPasswords.Count == 0)
             {
                 MessageBox.Show(this, "Nothing to export yet.", "Ceprkac", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -303,8 +181,8 @@ namespace Ceprkac
 
             try
             {
-                string plain = BuildBackupJson();
-                byte[] blob = EncryptBackup(plain, pass);
+                string plain = WalletCodec.BuildBackupJson(savedPasswords, savedProfiles);
+                byte[] blob = WalletCodec.Encrypt(plain, pass);
                 File.WriteAllBytes(dlg.FileName, blob);
                 Logger.Log("WALLET", $"Exported backup: {savedProfiles.Count} profile(s), {savedPasswords.Count} password(s) -> {dlg.FileName}");
                 statusLabel.Text = $"Exported {savedProfiles.Count} profile(s) and {savedPasswords.Count} password(s).";
@@ -335,8 +213,8 @@ namespace Ceprkac
             try
             {
                 byte[] blob = File.ReadAllBytes(dlg.FileName);
-                string plain = DecryptBackup(blob, pass);
-                var (profiles, creds) = ParseBackupJson(plain);
+                string plain = WalletCodec.Decrypt(blob, pass);
+                var (profiles, creds) = WalletCodec.ParseBackupJson(plain);
 
                 int addedProfiles = MergeProfiles(profiles);
                 int addedPasswords = MergePasswords(creds);
@@ -390,196 +268,6 @@ namespace Ceprkac
                 added++;
             }
             return added;
-        }
-
-        // 
-        // Backup (de)serialization + crypto
-        // 
-
-        private string BuildBackupJson()
-        {
-            var sb = new StringBuilder();
-            sb.Append('{');
-            sb.Append("\"passwords\":[");
-            for (int i = 0; i < savedPasswords.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                var c = savedPasswords[i];
-                sb.Append('{')
-                  .Append($"\"u\":\"{EscapeJson(c.Url)}\",")
-                  .Append($"\"n\":\"{EscapeJson(c.Username)}\",")
-                  .Append($"\"p\":\"{EscapeJson(c.Password)}\"")
-                  .Append('}');
-            }
-            sb.Append("],\"profiles\":");
-            sb.Append(SerializeWallet(savedProfiles));
-            sb.Append('}');
-            return sb.ToString();
-        }
-
-        private static string SerializeWallet(List<WalletProfile> profiles)
-        {
-            var sb = new StringBuilder("[");
-            for (int i = 0; i < profiles.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                var p = profiles[i];
-                var a = p.Address;
-                var c = p.Card;
-                sb.Append('{');
-                sb.Append($"\"label\":\"{EscapeJson(p.Label)}\",");
-                sb.Append($"\"name\":\"{EscapeJson(a.FullName)}\",");
-                sb.Append($"\"email\":\"{EscapeJson(a.Email)}\",");
-                sb.Append($"\"phone\":\"{EscapeJson(a.Phone)}\",");
-                sb.Append($"\"l1\":\"{EscapeJson(a.Line1)}\",");
-                sb.Append($"\"l2\":\"{EscapeJson(a.Line2)}\",");
-                sb.Append($"\"city\":\"{EscapeJson(a.City)}\",");
-                sb.Append($"\"state\":\"{EscapeJson(a.State)}\",");
-                sb.Append($"\"zip\":\"{EscapeJson(a.PostalCode)}\",");
-                sb.Append($"\"country\":\"{EscapeJson(a.Country)}\",");
-                sb.Append($"\"ccname\":\"{EscapeJson(c.CardholderName)}\",");
-                sb.Append($"\"ccnum\":\"{EscapeJson(c.Number)}\",");
-                sb.Append($"\"ccem\":\"{EscapeJson(c.ExpMonth)}\",");
-                sb.Append($"\"ccey\":\"{EscapeJson(c.ExpYear)}\",");
-                sb.Append($"\"cccvc\":\"{EscapeJson(c.Cvc)}\"");
-                sb.Append('}');
-            }
-            sb.Append(']');
-            return sb.ToString();
-        }
-
-        private static List<WalletProfile> ParseWalletJson(string json)
-        {
-            var list = new List<WalletProfile>();
-            int pos = 0;
-            while (pos < json.Length)
-            {
-                int objStart = json.IndexOf('{', pos);
-                if (objStart < 0) break;
-                int objEnd = json.IndexOf('}', objStart);
-                if (objEnd < 0) break;
-                string obj = json.Substring(objStart + 1, objEnd - objStart - 1);
-                var p = new WalletProfile
-                {
-                    Label = ExtractJsonValue(obj, "label"),
-                    Address = new SavedAddress
-                    {
-                        Label = ExtractJsonValue(obj, "label"),
-                        FullName = ExtractJsonValue(obj, "name"),
-                        Email = ExtractJsonValue(obj, "email"),
-                        Phone = ExtractJsonValue(obj, "phone"),
-                        Line1 = ExtractJsonValue(obj, "l1"),
-                        Line2 = ExtractJsonValue(obj, "l2"),
-                        City = ExtractJsonValue(obj, "city"),
-                        State = ExtractJsonValue(obj, "state"),
-                        PostalCode = ExtractJsonValue(obj, "zip"),
-                        Country = ExtractJsonValue(obj, "country"),
-                    },
-                    Card = new SavedCard
-                    {
-                        Label = ExtractJsonValue(obj, "label"),
-                        CardholderName = ExtractJsonValue(obj, "ccname"),
-                        Number = ExtractJsonValue(obj, "ccnum"),
-                        ExpMonth = ExtractJsonValue(obj, "ccem"),
-                        ExpYear = ExtractJsonValue(obj, "ccey"),
-                        Cvc = ExtractJsonValue(obj, "cccvc"),
-                    },
-                };
-                if (p.HasAddress || p.HasCard) list.Add(p);
-                pos = objEnd + 1;
-            }
-            return list;
-        }
-
-        private static (List<WalletProfile>, List<SavedCredential>) ParseBackupJson(string json)
-        {
-            var creds = new List<SavedCredential>();
-            var profiles = new List<WalletProfile>();
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("passwords", out var pwArr) && pwArr.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var e in pwArr.EnumerateArray())
-                    {
-                        var c = new SavedCredential
-                        {
-                            Url = e.TryGetProperty("u", out var u) ? (u.GetString() ?? "") : "",
-                            Username = e.TryGetProperty("n", out var n) ? (n.GetString() ?? "") : "",
-                            Password = e.TryGetProperty("p", out var p) ? (p.GetString() ?? "") : "",
-                        };
-                        if (!string.IsNullOrEmpty(c.Url)) creds.Add(c);
-                    }
-                }
-                if (root.TryGetProperty("profiles", out var prArr) && prArr.ValueKind == JsonValueKind.Array)
-                    profiles = ParseWalletJson(prArr.GetRawText());
-            }
-            catch (Exception ex) { Logger.Error("WALLET", "ParseBackupJson", ex); throw; }
-            return (profiles, creds);
-        }
-
-        // File layout: MAGIC(16) | salt(16) | iv(16) | ciphertext
-        private static byte[] EncryptBackup(string plaintext, string passphrase)
-        {
-            byte[] salt = RandomBytes(16);
-            byte[] iv = RandomBytes(16);
-            byte[] key = DeriveKey(passphrase, salt);
-            using var aes = Aes.Create();
-            aes.KeySize = 256;
-            aes.Key = key;
-            aes.IV = iv;
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.PKCS7;
-            using var enc = aes.CreateEncryptor();
-            byte[] data = Encoding.UTF8.GetBytes(plaintext);
-            byte[] cipher = enc.TransformFinalBlock(data, 0, data.Length);
-
-            using var ms = new MemoryStream();
-            ms.Write(Encoding.ASCII.GetBytes(ExportMagic), 0, ExportMagic.Length);
-            ms.Write(salt, 0, salt.Length);
-            ms.Write(iv, 0, iv.Length);
-            ms.Write(cipher, 0, cipher.Length);
-            return ms.ToArray();
-        }
-
-        private static string DecryptBackup(byte[] blob, string passphrase)
-        {
-            byte[] magic = Encoding.ASCII.GetBytes(ExportMagic);
-            if (blob.Length < magic.Length + 32)
-                throw new InvalidDataException("File is too small to be a valid backup.");
-            for (int i = 0; i < magic.Length; i++)
-                if (blob[i] != magic[i]) throw new InvalidDataException("Not a Ceprkac backup file.");
-
-            int p = magic.Length;
-            byte[] salt = new byte[16]; Array.Copy(blob, p, salt, 0, 16); p += 16;
-            byte[] iv = new byte[16]; Array.Copy(blob, p, iv, 0, 16); p += 16;
-            byte[] cipher = new byte[blob.Length - p]; Array.Copy(blob, p, cipher, 0, cipher.Length);
-
-            byte[] key = DeriveKey(passphrase, salt);
-            using var aes = Aes.Create();
-            aes.KeySize = 256;
-            aes.Key = key;
-            aes.IV = iv;
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.PKCS7;
-            using var dec = aes.CreateDecryptor();
-            byte[] plain = dec.TransformFinalBlock(cipher, 0, cipher.Length); // throws CryptographicException on wrong key
-            return Encoding.UTF8.GetString(plain);
-        }
-
-        private static byte[] DeriveKey(string passphrase, byte[] salt)
-        {
-            using var kdf = new Rfc2898DeriveBytes(passphrase, salt, Pbkdf2Iterations, HashAlgorithmName.SHA256);
-            return kdf.GetBytes(32); // 256-bit key
-        }
-
-        private static byte[] RandomBytes(int n)
-        {
-            var b = new byte[n];
-            using var rng = RandomNumberGenerator.Create();
-            rng.GetBytes(b);
-            return b;
         }
 
         // Simple modal passphrase prompt. When confirm=true, requires the entry twice.

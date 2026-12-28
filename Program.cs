@@ -12,8 +12,17 @@ namespace Ceprkac
 {
     internal static class Program
     {
-        private const string MutexName = @"Local\Ceprkac_SingleInstance";
-        private const string PipeName = "Ceprkac_OpenUrl";
+        private const string MutexBaseName = @"Local\Ceprkac_SingleInstance";
+        private const string PipeBaseName = "Ceprkac_OpenUrl";
+        private static string MutexName = MutexBaseName;
+        private static string PipeName = PipeBaseName;
+
+        /// <summary>True when started with --private: throwaway profile, nothing persisted.</summary>
+        internal static bool IsPrivate { get; private set; }
+        /// <summary>Named profile from --profile=NAME, or null for the default profile.</summary>
+        internal static string? ProfileName { get; private set; }
+        /// <summary>Temp folder used by a private session; deleted on exit.</summary>
+        internal static string? PrivateRoot { get; private set; }
 
         [DllImport("user32.dll")]
         private static extern bool AllowSetForegroundWindow(int dwProcessId);
@@ -93,17 +102,30 @@ namespace Ceprkac
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            instanceMutex = new Mutex(true, MutexName, out bool createdNew);
-            if (!createdNew)
+            IsPrivate = parsed.Private;
+            ProfileName = parsed.Profile;
+            if (ProfileName != null)
             {
-                ForwardToRunningInstance(parsed.Urls);
-                return;
+                MutexName = MutexBaseName + "_" + ProfileName;
+                PipeName = PipeBaseName + "_" + ProfileName;
             }
 
-            try { BrowserRegistration.Register(); } catch { }
+            // Private windows never share an instance: each is its own throwaway session and
+            // links from other apps keep going to the normal window.
+            if (!IsPrivate)
+            {
+                instanceMutex = new Mutex(true, MutexName, out bool createdNew);
+                if (!createdNew)
+                {
+                    ForwardToRunningInstance(parsed.Urls);
+                    return;
+                }
 
-            var pipeThread = new Thread(PipeServerLoop) { IsBackground = true, Name = "Ceprkac-UrlPipe" };
-            pipeThread.Start();
+                if (ProfileName == null) { try { BrowserRegistration.Register(); } catch { } }
+
+                var pipeThread = new Thread(PipeServerLoop) { IsBackground = true, Name = "Ceprkac-UrlPipe" };
+                pipeThread.Start();
+            }
 
             try
             {
@@ -112,14 +134,90 @@ namespace Ceprkac
             }
             finally
             {
-                try { instanceMutex.ReleaseMutex(); } catch { }
-                instanceMutex.Dispose();
+                if (instanceMutex != null)
+                {
+                    try { instanceMutex.ReleaseMutex(); } catch { }
+                    instanceMutex.Dispose();
+                }
             }
+        }
+
+        /// <summary>
+        /// Maps the default data folder to this session's profile folder: the default folder,
+        /// %AppData%\Ceprkac\Profiles\NAME, or a fresh temp folder for --private
+        /// (removed by <see cref="DeletePrivateRoot"/> on exit).
+        /// </summary>
+        internal static string ProfileRoot(string defaultRoot)
+        {
+            if (IsPrivate)
+            {
+                var parent = Path.Combine(Path.GetTempPath(), "Ceprkac-Private");
+                PurgeStalePrivateFolders(parent);
+                PrivateRoot = Path.Combine(parent, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(PrivateRoot);
+                return PrivateRoot;
+            }
+            if (ProfileName != null)
+            {
+                var dir = Path.Combine(defaultRoot, "Profiles", ProfileName);
+                Directory.CreateDirectory(dir);
+                return dir;
+            }
+            return defaultRoot;
+        }
+
+        internal static void DeletePrivateRoot()
+        {
+            if (PrivateRoot == null) return;
+            // The WebView2 browser process can hold files briefly after the window closes.
+            for (int i = 0; i < 10; i++)
+            {
+                try { if (Directory.Exists(PrivateRoot)) Directory.Delete(PrivateRoot, true); return; }
+                catch { Thread.Sleep(300); }
+            }
+        }
+
+        // Leftovers from private sessions that crashed or could not be deleted in time.
+        private static void PurgeStalePrivateFolders(string parent)
+        {
+            try
+            {
+                if (!Directory.Exists(parent)) return;
+                foreach (var d in Directory.GetDirectories(parent))
+                {
+                    try
+                    {
+                        if ((DateTime.Now - Directory.GetLastWriteTime(d)).TotalHours > 1)
+                            Directory.Delete(d, true);
+                    }
+                    catch { /* still in use by another private window */ }
+                }
+            }
+            catch { }
+        }
+
+        internal static void LaunchPrivateWindow()
+        {
+            try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--private") { UseShellExecute = false }); }
+            catch { }
+        }
+
+        // Keeps profile names usable as folder and kernel-object names.
+        private static string? SanitizeProfileName(string raw)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in raw.Trim())
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
+            var s = sb.ToString();
+            if (s.Length > 40) s = s.Substring(0, 40);
+            return s.Length == 0 || s.Equals("default", StringComparison.OrdinalIgnoreCase) ? null : s;
         }
 
         private sealed class ParsedArgs
         {
             public bool RegisterBrowser;
+            public bool Private;
+            public string? Profile;
             public readonly List<string> Urls = new();
         }
 
@@ -138,6 +236,16 @@ namespace Ceprkac
                 }
                 if (a.Equals("--after-webview2", StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (a.Equals("--private", StringComparison.OrdinalIgnoreCase) || a.Equals("--inprivate", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.Private = true;
+                    continue;
+                }
+                if (a.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.Profile = SanitizeProfileName(a.Substring("--profile=".Length));
+                    continue;
+                }
                 if (a.StartsWith("-", StringComparison.Ordinal) || a.StartsWith("/", StringComparison.Ordinal))
                     continue;
                 p.Urls.Add(a);

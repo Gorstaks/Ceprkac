@@ -24,9 +24,10 @@ Update with `scoop update gorstaks/ceprkac`.
 - Omnibox search (Google, Bing, DuckDuckGo, Yahoo, Brave, Startpage) - new tab opens empty and focused, first keystroke kept; live URL while browsing
 - Right-click image -> Google Lens / reverse-image search; video/media search; copy/open address
 - Downloads via WebView2 native shelf; custom downloads badge + history in toolbar; blob/data URI save-as with cookie forwarding
-- Passwords (DPAPI) with auto-fill, credential picker, save prompt, and a right-click **Fill password** that works on any site or login popup (including cross-domain OAuth prompts)
-- Combined **Wallet** (address + payment in one profile) with checkout auto-fill; encrypted, portable **Export/Import Passwords & Wallet** (passphrase, PBKDF2 + AES-256) for moving data between machines
-- Full activity/diagnostic log at `%AppData%\Ceprkac\ceprkac.log`
+- Passwords (DPAPI) with a credential picker, save prompt, and a right-click **Fill password**. Saved logins fill only on their own secure site. Viewing or exporting them asks for Windows Hello
+- Combined **Wallet** (address + payment in one profile), filled only when you pick a profile from the right-click **Fill address / card** menu on an HTTPS page. Card security codes are never stored. Encrypted, portable **Export/Import Passwords & Wallet** (passphrase, PBKDF2 + AES-256 + HMAC) for moving data between machines
+- Optional diagnostic log at `%AppData%\Ceprkac\ceprkac.log` (off by default; URL query strings are redacted and logs expire after 7 days)
+- Private windows (Ctrl+Shift+N), named profiles (`--profile=NAME`), Clear Browsing Data, crash recovery of open tabs, and sleeping background tabs
 - Bundled **GSecurity Ad Shield 2.0.0** extension: ad/tracker, malware and phishing blocking, third-party script allowlist (other sites' scripts are blocked unless they come from a known library CDN, captcha, payment, sign-in, video or map host), crypto-miner and ClickFix (malicious clipboard command) protection, tracking-parameter stripping
 - Ad blocking and other content filtering are provided by browser extensions. The bundled GSecurity Ad Shield supplies the default filters.
 - Native WebView2 Ctrl+F find bar, permission dialogs, passkeys, and accelerator keys

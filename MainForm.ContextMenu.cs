@@ -209,6 +209,7 @@ namespace Ceprkac
             {
                 AddSearchMenuItems(menuItems, kind, selectionText, sourceUri, linkUri, SafeSource(core));
                 AddPasswordMenuItems(menuItems, core);
+                AddWalletMenuItems(menuItems, core);
                 return;
             }
 
@@ -261,6 +262,7 @@ namespace Ceprkac
 
                 AddSearchMenuItems(items, kind, selectionText, sourceUri, linkUri, SafeSource(core));
                 AddPasswordMenuItems(items, core);
+                AddWalletMenuItems(items, core);
             }
             finally
             {

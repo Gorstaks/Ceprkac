@@ -1,21 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.IO;
-using System.Linq;
-using System.Net.Http;
-using Microsoft.Win32;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
-using System.Threading.Tasks;
-using System.Windows.Forms;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
-
 namespace Ceprkac
 {
     internal sealed class SavedCredential
@@ -27,7 +11,7 @@ namespace Ceprkac
 
     /// <summary>
     /// A stored payment method. Encrypted at rest with DPAPI (CurrentUser), same as passwords.
-    /// The card number and CVC are sensitive; they never leave the local encrypted store.
+    /// The card number are sensitive; they never leave the local encrypted store.
     /// </summary>
     internal sealed class SavedCard
     {
@@ -36,7 +20,6 @@ namespace Ceprkac
         public string Number { get; set; } = "";        // digits only
         public string ExpMonth { get; set; } = "";      // "01".."12"
         public string ExpYear { get; set; } = "";        // 4-digit
-        public string Cvc { get; set; } = "";
 
         /// <summary>Last 4 digits for display without exposing the full number.</summary>
         public string Last4 => Number.Length >= 4 ? Number.Substring(Number.Length - 4) : Number;

@@ -1,4 +1,18 @@
 # Changelog
+## 1.1.4
+Installer: `Ceprkac-1.1.4-Setup.exe`
+- Card security codes (CVC) are no longer stored, exported or filled. Codes saved by earlier versions are deleted from disk the first time the wallet loads.
+- Wallet details are never filled automatically. Right-click a field on an HTTPS page and choose **Fill address / card**; nothing is filled if the page changed after the menu opened.
+- Saved passwords are filled only on the matching secure site, and only if the page has not navigated away in the meantime.
+- Viewing passwords, opening the wallet and exporting now ask for Windows Hello (PIN, fingerprint or face). A successful check lasts five minutes.
+- Backups are authenticated with HMAC-SHA256 and use 600,000 PBKDF2 iterations. A wrong passphrase or a modified file is rejected. Older backups still import.
+- **New Private Window** (Ctrl+Shift+N): a separate window whose history, cookies and site data are deleted when it closes. `--profile=NAME` starts a separate named profile.
+- **Clear Browsing Data** (Ctrl+Shift+Del) with a time range.
+- After a crash, Ceprkac offers to reopen the tabs from the previous session.
+- Background tabs unused for 15 minutes are put to sleep and wake when selected. Tabs playing audio are left alone.
+- Diagnostic logging is off by default (Menu -> Diagnostic Logging). When on, query strings, fragments and credentials in URLs are removed, and logs older than 7 days are deleted. **Delete Diagnostic Logs** removes them immediately.
+- Microsoft Defender SmartScreen is no longer disabled, and the web engine's own autofill and password saving are off.
+- Unit tests for credential origin matching, wallet storage, backup encryption and log redaction run before every release.
 ## 1.1.3
 Installer: `Ceprkac-1.1.3-Setup.exe`
 - External app launches are now checked in the browser itself, not only by the page script. Any page could post an "external-launch" message straight to the host, which then handed the URL to the Windows shell. Local files and paths, and schemes such as file:, ms-msdt:, search-ms:, ms-officecmd:, ms-word:, rdp: and http(s): are never launched, and a remembered choice can no longer skip this check.

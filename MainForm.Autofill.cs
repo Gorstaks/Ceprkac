@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -65,6 +65,7 @@ namespace Ceprkac
             {
                 var decrypted = ProtectedData.Unprotect(File.ReadAllBytes(cardsFile), null, DataProtectionScope.CurrentUser);
                 var json = Encoding.UTF8.GetString(decrypted);
+                StripLegacyCodes(cardsFile, json);
                 savedCards.Clear();
                 foreach (var c in ParseCardJson(json)) savedCards.Add(c);
             }
@@ -85,8 +86,7 @@ namespace Ceprkac
                     sb.Append($"\"name\":\"{EscapeJson(c.CardholderName)}\",");
                     sb.Append($"\"num\":\"{EscapeJson(c.Number)}\",");
                     sb.Append($"\"em\":\"{EscapeJson(c.ExpMonth)}\",");
-                    sb.Append($"\"ey\":\"{EscapeJson(c.ExpYear)}\",");
-                    sb.Append($"\"cvc\":\"{EscapeJson(c.Cvc)}\"");
+                    sb.Append($"\"ey\":\"{EscapeJson(c.ExpYear)}\"");
                     sb.Append('}');
                 }
                 sb.Append(']');
@@ -142,7 +142,7 @@ namespace Ceprkac
         private static List<SavedCard> ParseCardJson(string json)
         {
             var list = new List<SavedCard>();
-            foreach (var d in ReadJsonObjects(json, "label", "name", "num", "em", "ey", "cvc"))
+            foreach (var d in ReadJsonObjects(json, "label", "name", "num", "em", "ey"))
             {
                 var card = new SavedCard
                 {
@@ -151,7 +151,6 @@ namespace Ceprkac
                     Number = d["num"],
                     ExpMonth = d["em"],
                     ExpYear = d["ey"],
-                    Cvc = d["cvc"],
                 };
                 if (!string.IsNullOrEmpty(card.Number)) list.Add(card);
             }
@@ -223,8 +222,9 @@ namespace Ceprkac
             }
         }
 
-        private void ExportPasswordsCsv()
+        private async void ExportPasswordsCsv()
         {
+            if (!await VerifyOwner()) return;
             if (savedPasswords.Count == 0)
             {
                 MessageBox.Show(this, "No saved passwords to export.", "Ceprkac", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -270,8 +270,9 @@ namespace Ceprkac
             statusLabel.Text = "Passwords cleared.";
         }
 
-        private void ManagePasswords()
+        private async void ManagePasswords()
         {
+            if (!await VerifyOwner()) return;
             using var dlg = new ListManagerDialog<SavedCredential>(
                 "Saved Passwords",
                 savedPasswords,
@@ -353,7 +354,6 @@ namespace Ceprkac
             var number = form.AddField("Card number", card.Number);
             var month = form.AddField("Expiry month (MM)", card.ExpMonth);
             var year = form.AddField("Expiry year (YYYY)", card.ExpYear);
-            var cvc = form.AddField("CVC", card.Cvc, isPassword: true);
             form.Build();
             if (form.ShowDialog(this) != DialogResult.OK) return null;
 
@@ -362,7 +362,6 @@ namespace Ceprkac
             card.Number = new string(number.Text.Where(char.IsDigit).ToArray());
             card.ExpMonth = month.Text.Trim();
             card.ExpYear = year.Text.Trim();
-            card.Cvc = cvc.Text.Trim();
             if (card.Number.Length < 12)
             {
                 MessageBox.Show(this, "Card number looks too short.", "Ceprkac", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -410,73 +409,17 @@ namespace Ceprkac
         // Checkout autofill - card + address
         // 
 
-        private async void TryAutoFillPaymentAndAddress(BrowserTab tab)
-        {
-            if (savedCards.Count == 0 && savedAddresses.Count == 0) return;
-            // Debounce
-            if ((DateTime.Now - tab.LastAutoFillFormsAttempt).TotalSeconds < 3) return;
-            tab.LastAutoFillFormsAttempt = DateTime.Now;
-
-            var core = tab.WebView.CoreWebView2;
-            if (core == null) return;
-            string pageUrl = core.Source ?? "";
-            if (string.IsNullOrEmpty(pageUrl)) return;
-
-            string pathLower = "";
-            try { pathLower = (new Uri(pageUrl).PathAndQuery + " " + pageUrl).ToLowerInvariant(); } catch { pathLower = pageUrl.ToLowerInvariant(); }
-            bool looksLikeCheckout = pathLower.Contains("checkout") || pathLower.Contains("payment") || pathLower.Contains("billing")
-                || pathLower.Contains("shipping") || pathLower.Contains("address") || pathLower.Contains("cart")
-                || pathLower.Contains("order") || pathLower.Contains("pay");
-
-            // Detect the presence of card / address fields even when the URL is opaque.
-            for (int attempt = 0; attempt < 4; attempt++)
-            {
-                await Task.Delay(700 + attempt * 500);
-                if (tab.WebView.IsDisposed || tab.WebView.CoreWebView2 == null) return;
-                core = tab.WebView.CoreWebView2;
-
-                string detectJs = @"(function(){
-                    function has(sel){ try { return !!document.querySelector(sel); } catch(e){ return false; } }
-                    var card = has('input[autocomplete=""cc-number""], input[name*=""card"" i][name*=""num"" i], input[id*=""card"" i][id*=""num"" i], input[autocomplete=""cc-csc""]');
-                    var addr = has('input[autocomplete=""street-address""], input[autocomplete=""address-line1""], input[name*=""address"" i], input[id*=""address"" i], input[autocomplete=""postal-code""], input[name*=""zip"" i], input[name*=""postal"" i]');
-                    return (card?'card':'') + '|' + (addr?'addr':'');
-                })()";
-
-                string result;
-                try { result = (await core.ExecuteScriptAsync(detectJs)).Trim('"'); }
-                catch { continue; }
-
-                bool hasCardFields = result.StartsWith("card");
-                bool hasAddrFields = result.EndsWith("addr");
-                if (!hasCardFields && !hasAddrFields)
-                {
-                    if (!looksLikeCheckout) return; // nothing to fill and not a checkout - stop
-                    continue;
-                }
-
-                // Fill address first (billing/shipping usually precedes card entry).
-                if (hasAddrFields && savedAddresses.Count > 0)
-                {
-                    if (savedAddresses.Count == 1) await FillAddress(core, savedAddresses[0]);
-                    else Invoke(() => ShowAddressPicker(tab));
-                }
-                if (hasCardFields && savedCards.Count > 0)
-                {
-                    if (savedCards.Count == 1) await FillCard(core, savedCards[0]);
-                    else Invoke(() => ShowCardPicker(tab));
-                }
-                Invoke(() => statusLabel.Text = "Autofilled saved details.");
-                return;
-            }
-        }
-
         private static string JsStr(string s) =>
             "'" + (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'").Replace("\r", "").Replace("\n", "") + "'";
 
-        private async Task FillCard(CoreWebView2 core, SavedCard c)
+        private async Task<bool> FillCard(CoreWebView2 core, SavedCard c, string expected)
         {
             string js = $@"(function(){{
+                if (location.href !== {System.Text.Json.JsonSerializer.Serialize(expected)} || !window.isSecureContext || !document.hasFocus()) return false;
+                var count = 0;
                 function setVal(el, val){{
+                    if (!el || !val || !el.getClientRects().length || el.disabled || el.readOnly || el.type === 'hidden' || getComputedStyle(el).visibility !== 'visible' || el.value) return;
+                    count++;
                     if(!el) return;
                     var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
                     setter.call(el, val);
@@ -486,20 +429,23 @@ namespace Ceprkac
                 function pick(){{ for(var i=0;i<arguments.length;i++){{ try{{ var e=document.querySelector(arguments[i]); if(e) return e; }}catch(x){{}} }} return null; }}
                 setVal(pick('input[autocomplete=""cc-number""]','input[name*=""cardnumber"" i]','input[name*=""card"" i][name*=""num"" i]','input[id*=""card"" i][id*=""num"" i]'), {JsStr(c.Number)});
                 setVal(pick('input[autocomplete=""cc-name""]','input[name*=""cardholder"" i]','input[name*=""ccname"" i]','input[id*=""cardname"" i]'), {JsStr(c.CardholderName)});
-                setVal(pick('input[autocomplete=""cc-csc""]','input[name*=""cvc"" i]','input[name*=""cvv"" i]','input[id*=""cvc"" i]','input[id*=""cvv"" i]'), {JsStr(c.Cvc)});
                 // Combined MM/YY field
                 var exp = pick('input[autocomplete=""cc-exp""]','input[name*=""exp"" i]','input[id*=""exp"" i]');
                 if(exp) setVal(exp, {JsStr(c.ExpMonth + "/" + (c.ExpYear.Length >= 2 ? c.ExpYear.Substring(c.ExpYear.Length - 2) : c.ExpYear))});
                 setVal(pick('input[autocomplete=""cc-exp-month""]','select[autocomplete=""cc-exp-month""]','input[name*=""expmonth"" i]','[id*=""expmonth"" i]'), {JsStr(c.ExpMonth)});
                 setVal(pick('input[autocomplete=""cc-exp-year""]','select[autocomplete=""cc-exp-year""]','input[name*=""expyear"" i]','[id*=""expyear"" i]'), {JsStr(c.ExpYear)});
-            }})()";
-            try { await core.ExecuteScriptAsync(js); } catch { }
+            return count > 0; }})()";
+            return await core.ExecuteScriptAsync(js) == "true";
         }
 
-        private async Task FillAddress(CoreWebView2 core, SavedAddress a)
+        private async Task<bool> FillAddress(CoreWebView2 core, SavedAddress a, string expected)
         {
             string js = $@"(function(){{
+                if (location.href !== {System.Text.Json.JsonSerializer.Serialize(expected)} || !window.isSecureContext || !document.hasFocus()) return false;
+                var count = 0;
                 function setVal(el, val){{
+                    if (!el || !val || !el.getClientRects().length || el.disabled || el.readOnly || el.type === 'hidden' || getComputedStyle(el).visibility !== 'visible' || el.value) return;
+                    count++;
                     if(!el || !val) return;
                     var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set
                               || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;
@@ -517,64 +463,12 @@ namespace Ceprkac
                 setVal(pick('input[autocomplete=""address-level1""]','input[name*=""state"" i]','input[name*=""region"" i]','input[id*=""state"" i]'), {JsStr(a.State)});
                 setVal(pick('input[autocomplete=""postal-code""]','input[name*=""zip"" i]','input[name*=""postal"" i]','input[id*=""zip"" i]','input[id*=""postal"" i]'), {JsStr(a.PostalCode)});
                 setVal(pick('input[autocomplete=""country""]','input[name*=""country"" i]','select[name*=""country"" i]','[id*=""country"" i]'), {JsStr(a.Country)});
-            }})()";
-            try { await core.ExecuteScriptAsync(js); } catch { }
-        }
-
-        private void ShowCardPicker(BrowserTab tab)
-        {
-            var picker = new ContextMenuStrip { BackColor = Theme.ActiveTab, ForeColor = Color.White, ShowImageMargin = false };
-            picker.Items.Add(new ToolStripMenuItem("Choose a card:") { Enabled = false, ForeColor = Theme.ForeDim });
-            picker.Items.Add(new ToolStripSeparator());
-            foreach (var card in savedCards)
-            {
-                var c = card;
-                var item = new ToolStripMenuItem(c.Display) { ForeColor = Color.White, BackColor = Theme.ActiveTab };
-                item.Click += async (_, _) =>
-                {
-                    picker.Close();
-                    var core = tab.WebView.CoreWebView2;
-                    if (core != null) { await FillCard(core, c); statusLabel.Text = $"Filled card ---- {c.Last4}"; }
-                };
-                picker.Items.Add(item);
-            }
-            var pt = webViewPanel.PointToScreen(new Point(webViewPanel.Width / 2 - 100, 10));
-            picker.Show(pt);
-        }
-
-        private void ShowAddressPicker(BrowserTab tab)
-        {
-            var picker = new ContextMenuStrip { BackColor = Theme.ActiveTab, ForeColor = Color.White, ShowImageMargin = false };
-            picker.Items.Add(new ToolStripMenuItem("Choose an address:") { Enabled = false, ForeColor = Theme.ForeDim });
-            picker.Items.Add(new ToolStripSeparator());
-            foreach (var address in savedAddresses)
-            {
-                var a = address;
-                var item = new ToolStripMenuItem(a.Display) { ForeColor = Color.White, BackColor = Theme.ActiveTab };
-                item.Click += async (_, _) =>
-                {
-                    picker.Close();
-                    var core = tab.WebView.CoreWebView2;
-                    if (core != null) { await FillAddress(core, a); statusLabel.Text = $"Filled address for {a.FullName}"; }
-                };
-                picker.Items.Add(item);
-            }
-            var pt = webViewPanel.PointToScreen(new Point(webViewPanel.Width / 2 - 100, 10));
-            picker.Show(pt);
+            return count > 0; }})()";
+            return await core.ExecuteScriptAsync(js) == "true";
         }
 
         private static bool SameCredentialOrigin(string savedUrl, Uri page)
-        {
-            if (!Uri.TryCreate(savedUrl, UriKind.Absolute, out var saved)) return false;
-            if (page.Scheme != Uri.UriSchemeHttps && page.Scheme != Uri.UriSchemeHttp) return false;
-            if (string.Equals(saved.GetLeftPart(UriPartial.Authority), page.GetLeftPart(UriPartial.Authority),
-                StringComparison.OrdinalIgnoreCase)) return true;
-            // Google exports sometimes store the primary site instead of the account endpoint.
-            return saved.Scheme == Uri.UriSchemeHttps && page.Scheme == Uri.UriSchemeHttps &&
-                saved.IsDefaultPort && page.IsDefaultPort && page.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase) &&
-                (saved.Host.Equals("google.com", StringComparison.OrdinalIgnoreCase) ||
-                 saved.Host.Equals("www.google.com", StringComparison.OrdinalIgnoreCase));
-        }
+            => CredentialOrigin.Matches(savedUrl, page);
 
         private void OfferFocusedCredential(BrowserTab tab, string source, string field, CoreWebView2? popupCore = null)
         {
@@ -708,12 +602,18 @@ namespace Ceprkac
                 return;
             }
 
+            if (!Uri.TryCreate(core.Source, UriKind.Absolute, out var page) || !SameCredentialOrigin(cred.Url, page))
+            {
+                statusLabel.Text = "Password requires the matching secure site.";
+                return;
+            }
             string safeUser = JsRaw(cred.Username);
             string safePwd = JsRaw(cred.Password);
 
             // Runs in the top document AND every reachable same-origin iframe. Returns a short
             // status token describing what was filled so we can log/report it.
             string js = $@"(function() {{
+                if (location.origin !== {JsonOrigin(page)}) return 'changed';
                 var USER = '{safeUser}';
                 var PWD  = '{safePwd}';
                 function setVal(el, val) {{
@@ -813,124 +713,6 @@ namespace Ceprkac
         private static string JsRaw(string s) =>
             (s ?? "").Replace("\\", "\\\\").Replace("'", "\\'").Replace("\r", "").Replace("\n", "");
 
-        private async Task FillUsernameOnly(CoreWebView2 core, string username)
-        {
-            string safeUser = username.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "");
-            string js = $@"(function() {{
-                var user = document.querySelector(
-                    'input[type=""email""], input[type=""tel""], input[name=""email""], input[name=""username""], ' +
-                    'input[name=""login""], input[name=""user""], input[autocomplete=""username""], ' +
-                    'input[autocomplete=""email""], input[aria-label*=""mail"" i], input[aria-label*=""user"" i], ' +
-                    'input[aria-label*=""phone"" i], input[aria-label*=""login"" i], input[aria-label*=""Email""], ' +
-                    'input[aria-label*=""Phone""]'
-                );
-                if (!user) {{
-                    var all = document.querySelectorAll('input[type=""text""], input:not([type])');
-                    for (var i = 0; i < all.length; i++) {{
-                        if (all[i].offsetParent !== null && all[i].offsetWidth > 0) {{ user = all[i]; break; }}
-                    }}
-                }}
-                if (user) {{
-                    var nativeSet = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                    nativeSet.call(user, '{safeUser}');
-                    user.dispatchEvent(new Event('input', {{bubbles:true}}));
-                    user.dispatchEvent(new Event('change', {{bubbles:true}}));
-                    user.dispatchEvent(new Event('blur', {{bubbles:true}}));
-                }}
-            }})()";
-            await core.ExecuteScriptAsync(js);
-        }
-
-        private async Task FillPasswordOnly(CoreWebView2 core, string password)
-        {
-            // Fill ONLY the visible password field. Password-only steps (Google's
-            // /signin/v2/challenge/pwd, re-auth prompts) carry a hidden username input
-            // that the site populates itself; writing to it can break the flow.
-            string safePwd = password.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "");
-            string js = $@"(function() {{
-                function fill(doc) {{
-                    var pws = doc.querySelectorAll('input[type=""password""]');
-                    var pw = null;
-                    for (var i = 0; i < pws.length; i++) {{
-                        // Prefer a visible password field over a hidden/offscreen one.
-                        if (pws[i].offsetParent !== null && pws[i].offsetWidth > 0) {{ pw = pws[i]; break; }}
-                    }}
-                    if (!pw && pws.length) pw = pws[0];
-                    if (!pw) return false;
-                    var nativeSet = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                    nativeSet.call(pw, '{safePwd}');
-                    pw.dispatchEvent(new Event('input', {{bubbles:true}}));
-                    pw.dispatchEvent(new Event('change', {{bubbles:true}}));
-                    pw.dispatchEvent(new Event('blur', {{bubbles:true}}));
-                    return true;
-                }}
-                if (fill(document)) return;
-                var frames = document.querySelectorAll('iframe');
-                for (var f = 0; f < frames.length; f++) {{
-                    try {{ var idoc = frames[f].contentDocument; if (idoc && fill(idoc)) return; }} catch(e) {{}}
-                }}
-            }})()";
-            await core.ExecuteScriptAsync(js);
-        }
-
-        private async Task FillCredentials(CoreWebView2 core, string username, string password)
-        {
-            string safeUser = username.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "");
-            string safePwd = password.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "");
-
-            string fillJs = $@"(function() {{
-                function fill(doc) {{
-                    var pw = doc.querySelector('input[type=""password""]');
-                    if (!pw) return false;
-                    var form = pw.closest('form') || doc.body || doc;
-                    var user = form.querySelector([
-                        'input[type=""email""]',
-                        'input[name=""email""]',
-                        'input[name=""username""]',
-                        'input[name=""login""]',
-                        'input[name=""user""]',
-                        'input[autocomplete=""username""]',
-                        'input[autocomplete=""email""]',
-                        'input[type=""text""][name*=""user""]',
-                        'input[type=""text""][name*=""login""]',
-                        'input[type=""text""][name*=""email""]',
-                        'input[type=""text""][autocomplete*=""user""]',
-                        'input[aria-label*=""mail""]',
-                        'input[aria-label*=""user""]',
-                        'input[aria-label*=""login""]',
-                        'input[aria-label*=""phone""]'
-                    ].join(', '));
-                    if (!user) {{
-                        var inputs = form.querySelectorAll('input[type=""text""], input[type=""email""], input:not([type])');
-                        for (var i = 0; i < inputs.length; i++) {{
-                            var inp = inputs[i];
-                            if (inp !== pw && inp.offsetParent !== null) {{ user = inp; break; }}
-                        }}
-                    }}
-                    if (user) {{
-                        var nativeSet = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                        nativeSet.call(user, '{safeUser}');
-                        user.dispatchEvent(new Event('input', {{bubbles:true}}));
-                        user.dispatchEvent(new Event('change', {{bubbles:true}}));
-                    }}
-                    var nativeSet2 = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                    nativeSet2.call(pw, '{safePwd}');
-                    pw.dispatchEvent(new Event('input', {{bubbles:true}}));
-                    pw.dispatchEvent(new Event('change', {{bubbles:true}}));
-                    return true;
-                }}
-                if (fill(document)) return;
-                var frames = document.querySelectorAll('iframe');
-                for (var f = 0; f < frames.length; f++) {{
-                    try {{ var idoc = frames[f].contentDocument; if (idoc && fill(idoc)) return; }} catch(e) {{}}
-                }}
-            }})()";
-
-            await core.ExecuteScriptAsync(fillJs);
-        }
-
-        // Scrollable list of all credentials hosted inside the picker menu. Shows up to
-        // 8 rows, then a scrollbar; mouse wheel also scrolls.
         private static ToolStripControlHost BuildScrollableCredentialList(List<ToolStripMenuItem> items)
         {
             const int rowH = 28, width = 400, maxVisible = 8;
@@ -1057,16 +839,7 @@ namespace Ceprkac
                             {
                                 await FillFocusedCredentialAsync(core, c, focusedField, expectedOrigin);
                             }
-                            else if (passwordOnly)
-                            {
-                                await FillPasswordOnly(core, c.Password);
-                                try { Invoke(() => statusLabel.Text = $"Filled password for {c.Username}"); } catch { }
-                            }
-                            else
-                            {
-                                await FillCredentials(core, c.Username, c.Password);
-                                try { Invoke(() => statusLabel.Text = $"Filled credentials for {c.Username}"); } catch { }
-                            }
+                            else await FillCredentialFromMenu(core, c);
                         }
                         catch (Exception ex)
                         {
