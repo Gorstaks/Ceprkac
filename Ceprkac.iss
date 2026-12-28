@@ -21,6 +21,10 @@ OutputBaseFilename=Ceprkac-{#MyAppVersion}-Setup
 ArchitecturesInstallIn64BitMode=x64
 WizardStyle=modern
 ChangesAssociations=yes
+; Ask to close a running Ceprkac before files are replaced; the [Run] entry starts it again.
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -85,3 +89,34 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyApp
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-browser"; StatusMsg: "Registering as default browser..."; Flags: waituntilterminated; Tasks: defaultbrowser
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// WebView2 browser processes can outlive Ceprkac.exe for a few seconds. If the new
+// version starts while they still hold the profile, every tab fails with 0x8007139F.
+// After Setup has closed Ceprkac, wait briefly for them and end any that remain.
+procedure StopCeprkacWebViews();
+var
+  Script: string;
+  ScriptPath: string;
+  ResultCode: Integer;
+begin
+  ScriptPath := ExpandConstant('{tmp}\stop-ceprkac-webview.ps1');
+  Script :=
+    '$deadline = (Get-Date).AddSeconds(6)' + #13#10 +
+    'do {' + #13#10 +
+    '  $p = @(Get-CimInstance Win32_Process -Filter "Name=''msedgewebview2.exe''" | Where-Object { $_.CommandLine -like "*\Ceprkac\*WebView2*" -or $_.CommandLine -like "*\Ceprkac-Private\*" })' + #13#10 +
+    '  if ($p.Count -eq 0) { exit 0 }' + #13#10 +
+    '  Start-Sleep -Milliseconds 300' + #13#10 +
+    '} while ((Get-Date) -lt $deadline)' + #13#10 +
+    '$p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }' + #13#10;
+  if SaveStringToFile(ScriptPath, Script, False) then
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptPath + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    StopCeprkacWebViews();
+end;

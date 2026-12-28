@@ -85,20 +85,7 @@ namespace Ceprkac
                 return $"{ex.GetType().Name}: {msg}\r\n\r\n(Ditails saved to Ceprkac-crash.log in your temp folder)";
             }
 
-            static void LogException(Exception? ex, string source)
-            {
-                try { if (ex != null) Logger.Error("CRASH", source, ex); } catch { }
-                try
-                {
-                    var path = Path.Combine(Path.GetTempPath(), "Ceprkac-crash.log");
-                    var sb = new StringBuilder();
-                    sb.AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source}");
-                    sb.AppendLine(ex?.ToString() ?? "null");
-                    sb.AppendLine(new string('-', 80));
-                    File.AppendAllText(path, sb.ToString());
-                }
-                catch { }
-            }
+            static void LogException(Exception? ex, string source) => LogCrash(ex, source);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -211,6 +198,26 @@ namespace Ceprkac
             var s = sb.ToString();
             if (s.Length > 40) s = s.Substring(0, 40);
             return s.Length == 0 || s.Equals("default", StringComparison.OrdinalIgnoreCase) ? null : s;
+        }
+
+        /// <summary>
+        /// Appends an exception to %TEMP%\Ceprkac-crash.log. Written even when diagnostic
+        /// logging is off, because it holds only the error, never browsing data.
+        /// </summary>
+        internal static void LogCrash(Exception? ex, string source)
+        {
+            try { if (ex != null) Logger.Error("CRASH", source, ex); } catch { }
+            try
+            {
+                var path = Path.Combine(Path.GetTempPath(), "Ceprkac-crash.log");
+                var sb = new StringBuilder();
+                sb.AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source} (Ceprkac {Application.ProductVersion})");
+                if (ex != null) sb.AppendLine($"HRESULT 0x{ex.HResult:X8}");
+                sb.AppendLine(ex?.ToString() ?? "null");
+                sb.AppendLine(new string('-', 80));
+                File.AppendAllText(path, sb.ToString());
+            }
+            catch { }
         }
 
         private sealed class ParsedArgs

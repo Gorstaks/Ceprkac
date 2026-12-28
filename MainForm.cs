@@ -568,7 +568,8 @@ namespace Ceprkac
             catch (Exception ex)
             {
                 statusLabel.Text = "Failed to initialize WebView2.";
-                MessageBox.Show(this, $"WebView2 initialization failed:\r\n{ex.Message}\r\n\r\n{ex.StackTrace}",
+                Program.LogCrash(ex, "InitializeAsync");
+                MessageBox.Show(this, $"WebView2 initialization failed:\r\n{DescribeWebViewError(ex)}\r\n\r\n{ex.StackTrace}",
                     "Initialization Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
@@ -1160,7 +1161,8 @@ namespace Ceprkac
             catch (Exception ex)
             {
                 statusLabel.Text = "Tab creation failed.";
-                MessageBox.Show(this, $"Failed to create tab:\r\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Program.LogCrash(ex, "AddNewTab");
+                MessageBox.Show(this, $"Failed to create tab:\r\n{DescribeWebViewError(ex)}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -1278,7 +1280,7 @@ namespace Ceprkac
                 popupCore.Navigate(url);
                 popup.ShowDialog(this);
             }
-            catch { }
+            catch (Exception ex) { Program.LogCrash(ex, "OpenAuthPopup"); }
             finally
             {
                 popupWebView.Dispose();

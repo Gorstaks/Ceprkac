@@ -45,6 +45,19 @@ namespace Ceprkac
             }
         }
 
+        // 0x8007139F (ERROR_INVALID_STATE): another process, usually a WebView2 browser
+        // process left over from an earlier Ceprkac, holds this profile with different settings.
+        private const int ProfileInUseHResult = unchecked((int)0x8007139F);
+
+        private static string DescribeWebViewError(Exception ex)
+        {
+            var text = $"{ex.Message} (0x{ex.HResult:X8})";
+            if (ex.HResult == ProfileInUseHResult)
+                text += "\r\n\r\nAn older Ceprkac or web engine process is still using this profile. " +
+                        "Close all Ceprkac windows (check Task Manager for Ceprkac.exe) and start it again.";
+            return text + "\r\n\r\nDetails were saved to Ceprkac-crash.log in your temp folder.";
+        }
+
         // 
         // Crash recovery: the open tabs are written to session.json while the browser runs
         // and the file is deleted on a clean exit. Finding it at startup means the last
