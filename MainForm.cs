@@ -574,16 +574,6 @@ namespace Ceprkac
             }
         }
 
-        private static void EnableTls12()
-        {
-            try
-            {
-                System.Net.ServicePointManager.SecurityProtocol |=
-                    System.Net.SecurityProtocolType.Tls12 | (System.Net.SecurityProtocolType)3072;
-            }
-            catch { }
-        }
-
         private const string WebView2ClientGuid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
         private static bool IsWebView2InRegistry()
@@ -665,7 +655,6 @@ namespace Ceprkac
 
         private async Task<bool> InstallWebView2RuntimeAsync()
         {
-            EnableTls12();
             var bootstrapperPath = Path.Combine(Path.GetTempPath(), "MicrosoftEdgeWebview2Setup.exe");
             try
             {

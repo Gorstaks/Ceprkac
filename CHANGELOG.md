@@ -1,4 +1,7 @@
 # Changelog
+## 1.1.6
+Installer: Ceprkac-1.1.6-Setup.exe
+- WebView2 setup now uses Windows TLS defaults and leaves the browser's other HTTPS requests unchanged.
 ## 1.1.5
 Installer: `Ceprkac-1.1.5-Setup.exe`
 - The installer closes a running Ceprkac and its web engine processes before upgrading. Previously a leftover process could make every tab fail with "Failed to create tab" after an update.
