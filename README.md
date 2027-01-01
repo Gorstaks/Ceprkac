@@ -8,10 +8,13 @@ If a video fails in another browser, Ceprkac may handle it differently. Playback
 
 ## Install
 
-Download the latest version from [GitHub Releases](https://github.com/Gorstaks/Ceprkac/releases/latest), or install it with a package manager.
+Download the latest version from [GitHub Releases](https://github.com/Gorstaks/Ceprkac/releases/latest).
+
+To install with Scoop on Windows, run these commands in PowerShell. Add the Gorstaks bucket once per Windows account, then run the install command.
+
+**Scoop**
 
 ```powershell
-# Scoop
 scoop bucket add gorstaks https://github.com/Gorstaks/scoop-bucket
 scoop install gorstaks/ceprkac
 ```
